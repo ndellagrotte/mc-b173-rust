@@ -1,0 +1,188 @@
+# WEB_PORT_PLAN: from native client to browser game
+
+**Status:** proposed, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+
+**Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
+
+## 1. Decisions
+
+| # | Decision | Consequence |
+|---|---|---|
+| W1 | Web replaces native | Native keeps building until Gate W, as the comparison reference. Removal is the last phase. Unit and golden tests keep running on the host after that |
+| W2 | WebGPU only | Needs HTTPS or localhost. Unsupported browsers get a clear message. No WebGL2 workarounds |
+| W3 | Player uploads a zip of the `b1.7.3` instance folder, once | Supplies `resources/` (sounds) and optionally `saves/`. Read in the browser, never sent anywhere |
+| W4 | Page fetches `client.jar` from Mojang | The jar is **not** in the instance folder (`paths.rs`, `PRISM_JAR_REL`: it is in Prism's `libraries/`). SHA-1 checked, cached, file picker as fallback |
+| W5 | Everything on the main thread at first | Bevy has no wasm threads. No `SharedArrayBuffer`, so any static host works without special headers. A mesh worker is added only if Phase 6 measurements demand it |
+| W6 | Files live in OPFS, the browser's private file system | Vanilla McRegion bytes unchanged, so worlds still move to and from the real client |
+
+Out of scope: multiplayer, touch or mobile, texture packs, cloud saves, WebGL2.
+
+## 2. Starting point
+
+**Already in our favour**
+- `mc-core`, `mc-nbt` and `mc-sim` have no file, thread or clock access (D9) and passed `cargo check --target wasm32-unknown-unknown` at Gate 4.
+- Saves go through one five-method trait, `mc_sim::save::Storage`; `MemoryStorage` already implements it.
+- World loading is already incremental (`Game::step_pending`, 25 ms per frame), so it will not freeze a tab.
+- `JarAssets::from_bytes` already reads a jar from memory. Import already validates in a `MemoryStorage`.
+- The simulation is cheap: 2,000-3,000 ticks/s native against the 20 needed.
+
+**What breaks in a browser**
+
+| Problem | Where | Fixed in |
+|---|---|---|
+| `Instant::now`, `SystemTime::now` panic | `clock.rs`, `perf.rs` | 1 |
+| `thread::sleep` panics | `terrain::power_saver_sleep` | 1 |
+| `kira::sound::streaming` does not exist on wasm32, so `sound/mod.rs` **does not compile** | `StreamOutput`, `Live`, `start_stream` | 1 (stub), 5 |
+| Command line, Prism lookup, `process::exit`, window icon | `mc-app/src/main.rs`, `paths.rs` | 1 |
+| Blocking file I/O and a writer thread | `storage.rs` (`FsStorage`) | 3 |
+| Direct `std::fs` outside `Storage` | `import.rs`, `export.rs`, `screenshot.rs`, `script.rs`, `assets.rs`, `sound/mod.rs`, `textures/mod.rs`, `debug.rs` | 1-5 |
+| Mesh "background" tasks run on the main thread, up to 16 in a burst | `terrain/mod.rs`, `max_pending_jobs` | 6 |
+| Mesh time budget starts at the previous frame's end, so waiting for the display uses it up | `terrain::mark_render_end` | 6 |
+| Browser takes Esc to release the mouse; no cursor warping | `input::apply_cursor_grab` | 4 |
+| Clipboard reads are asynchronous; the code accepts only immediate ones | `gui/mod.rs:313-321` | 4 |
+
+## 3. Phases
+
+Each phase ends in something that runs. Native must still build, and `cargo test --workspace` must pass, after every phase up to 7.
+
+### Phase 0: Toolchain and two go/no-go checks
+
+1. Install `rustup` (the dev machine currently has no `rustc` on PATH). Add `targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]` to `rust-toolchain.toml`.
+2. Install `trunk`, `wasmtime`, and `wasm-bindgen-cli` at **exactly** the `Cargo.lock` version (0.2.129).
+3. **Check A, WebGPU on the dev machine.** Run a stock Bevy 0.19 `webgpu` example in Chrome. WebGPU on Linux is still partial, and Asahi's GPU probably needs a browser flag. Record the working browser and flags here. If none works, pick another test machine or reopen W2 before going on.
+4. **Check B, simulation correctness on wasm.** Run the golden suite as `wasm32-wasip1` under `wasmtime`, with the repository mounted (`--dir`) at its own path because fixtures are located by `CARGO_MANIFEST_DIR`. Then run the five soaks. This is what catches 32-bit `usize` and float differences.
+5. Add both to `ci.yml`: a wasm32 check of the sim crates, and the default golden suite on WASI.
+
+**Exit:** a WebGPU sample renders here; all default fixtures and soaks pass on WASI.
+
+### Phase 1: Boot to the title screen
+
+1. Add `crates/mc-client/src/platform/` with `native.rs` and `web.rs`: clocks, sleep, local time, file download, storage constructor. This is the only place for `cfg(target_arch = "wasm32")` apart from audio and `mc-app`.
+2. Clocks: use `web-time` (already in `Cargo.lock`) in `clock.rs` and `perf.rs`. Local time for screenshot names comes from JS `Date` instead of `libc::localtime_r`.
+3. Power saver: on web, skip frames to reach 40 fps instead of sleeping.
+4. Sound: put streaming behind a small `MusicOutput` type; the web version is silent for now.
+5. `ClientConfig`: let it be built from bytes. `ResourcesDir` becomes a sorted list of names plus a reader, native or web.
+6. `mc-app`: split `main` into the native path and an async web path that:
+   - checks `navigator.gpu`;
+   - fetches the jar from `https://launcher.mojang.com/v1/objects/43db9b498cb67058d2e12d394e6507722e71bb45/client.jar` and checks that SHA-1;
+   - starts Bevy with `MemoryStorage`.
+7. Window: set `canvas`, `fit_canvas_to_parent` and `prevent_default_event_handling`. Enable Bevy's `webgpu` feature for wasm32 only.
+8. Linker: `-zstack-size=8388608`. The wasm default is 1 MB, and vanilla's block-update chains recurse deeply.
+9. Add `web/index.html`, `web/style.css`, `Trunk.toml`, and a panic hook that shows the error on the page.
+
+**Exit:** `trunk serve` shows the title screen; a new world generates and renders, silent and unsaved.
+
+### Phase 2: First-run setup
+
+1. Setup page: one drop zone, "Zip your Prism `b1.7.3` instance folder and drop it here", with the folder's location per OS and a link to `b1.7.3-mmc-instance/b1.7.3.zip` for players without one. State that the file stays in the browser.
+2. Read the zip with the `zip` crate already in use. Find `instance.cfg` at any depth, then `minecraft/resources/` or `.minecraft/resources/`.
+3. Keep only `sound/`, `newsound/`, `music/`, `newmusic/` and `streaming/`, reusing `ResourcesDir::install_resource_kind`. Decode `.mus` records here with `mus::decode_mus`, keeping its file-name quirk.
+4. Refuse clearly: not an instance; never launched (no `resources/`); path containing `..`; unreasonable unpacked size.
+5. If the zip has `saves/`, offer to import those worlds (wired up in Phase 3).
+6. Store jar and sounds in OPFS with a version marker written **last**, so an interrupted setup restarts cleanly. Call `navigator.storage.persist()`. Reload the page afterwards, since wasm memory never shrinks.
+7. Offer "Play without sound" and "Replace game files".
+
+**Exit:** a fresh browser profile goes from zip to title screen; a second visit goes straight there, offline from Mojang.
+
+### Phase 3: Worlds that persist
+
+1. **`WebStorage`** implements `Storage` over memory plus an ordered write queue. Reads and writes stay synchronous; an async task drains the queue to OPFS.
+2. Move the queue logic (`Op`, `queue_op`, `resolve`, coalescing) out of `storage.rs` so both backends and its tests share it.
+3. Writing uses `createWritable()`: the file changes only on `close()`, which keeps today's old-or-new promise per file. Implement `rename` as write, then delete, in queue order, so `level.dat`'s backup sequence survives a crash.
+4. **At start-up** load `options.txt`, `stats/`, the file index and each world's `level.dat`. **On opening a world** load all its files, including `DIM-1/`, then run the existing load.
+5. Add `Game::request_open_world`: a "reading files" stage on the loading screen ahead of `start_world`. Move the callers over: `select_world.rs`, `create_world.rs`, `import_world.rs`, `lib.rs`.
+6. **Leaving the page:** save and drain when it becomes hidden; warn on `beforeunload` while writes are pending. The regular autosave (every 40 ticks) limits what a killed tab can lose.
+7. Hold a Web Lock so a second tab cannot open the same saves.
+8. **Import and export as zips.** Import: file picker, then the existing `validate`, then `WebStorage`. Export: rewrite `export.rs` over `Storage` instead of paths, and download the result.
+9. Report quota errors on screen; never drop a save silently.
+
+**Exit:** create, play, reload and continue. Kill the tab during an autosave: the world still opens. A web-made world opens in the Prism client, and `testWorld` imports.
+
+### Phase 4: Input and page behaviour
+
+1. **Mouse capture.** Track `pointerlockchange`. If the lock drops while the game wants it, open the pause menu, since the browser swallows that Esc. Request the lock again only from a click, and retry when the browser's short cooldown rejects it.
+2. Skip cursor recentring; `set_cursor_position` is unsupported on web.
+3. Check every bound key and F1-F11 with browser shortcuts suppressed. Ctrl+W cannot be blocked; the unsaved-changes warning covers it.
+4. Fullscreen (F11) must follow a key press or click. While fullscreen, use the Keyboard Lock API where available so Esc reaches the game.
+5. Normalise wheel deltas: browsers report pixels, and the code expects 120 per notch.
+6. Handle asynchronous clipboard reads in text fields.
+7. Set `HIDE_QUIT_BUTTON` to true on web. Vanilla did exactly this for its browser applet.
+8. A hidden tab stops running; confirm it pauses and does not fast-forward on return.
+9. Screenshots (F2) download as PNG.
+
+**Exit:** a scripted and a manual pass over every screen, with no stuck keys or lost mouse capture.
+
+### Phase 5: Sound
+
+1. **Effects:** load `sound/` and `newsound/` (about 3.6 MB) into memory at start and play them through `bevy_kira_audio` as now.
+2. **Music and records:** implement `MusicOutput` with an `HTMLAudioElement` fed from an OPFS file, routed through Web Audio for volume and panning. About 40 MB of tracks then never enter wasm memory, and decoding stays off the main thread. Set `preservesPitch = false`.
+3. Start audio from the "Play" click, or browsers will mute it.
+4. Turn `MC_SOUND_LOG` into a URL parameter and compare the log with native.
+
+**Exit:** the sound rows of `PARITY_CHECKLIST.md` pass. Effects do not crackle while chunks load; if they do, that feeds Phase 6, because kira mixes on the main thread here.
+
+### Phase 6: Performance and size
+
+1. **Measure first** with the scenarios in `PERF.md` §2.2, using the in-game `perf` counters.
+2. **Mesh queue.** Replace the task-pool spawn with a queue that runs `build_section` for a fixed slice of each frame, nearest sections first. Native cost is about 0.34 ms per section with up to ~3,000 sections at Far, so spreading the work matters more than speeding it up.
+3. Start the mesh budget at the frame's start on web (`mark_render_end`).
+4. **Only if targets are missed:** move `build_section` to a Web Worker by message passing. `ChunkSnapshot` is already a self-contained copy.
+5. **Download size:** replace Bevy's broad `2d`/`3d`/`ui` features with the ones used, run `wasm-opt`, serve Brotli, show a progress bar.
+
+| Proposed target (Phase 0 test machine) | Value |
+|---|---|
+| Frame time at Normal distance, walking, p95 | 16.7 ms or less |
+| Longest frame during autosave or chunk generation | 50 ms or less |
+| Memory after 30 minutes of play | Under 1 GB and level |
+| Compressed download | Set after the first `wasm-opt` build |
+
+**Exit:** targets met, or the misses recorded in `PERF.md` with your approval.
+
+### Phase 7: Gate W, then retire native
+
+1. **Automated browser tests.** Let `script.rs` load a script from a URL parameter and return dumps and screenshots to the page. Drive it with Playwright, and compare with the native build on the same seeds.
+2. Walk `PARITY_CHECKLIST.md` in the browser and write `docs/GATEW_REVIEW.md`. Cover Chrome, Safari 26+ and Firefox where WebGPU ships.
+3. **Owner approves Gate W.** Tag the last native commit `native-final`.
+4. Then remove, in one reviewable commit each:
+   - `FsStorage`, the Prism lookup in `paths.rs`, the command line, the native `platform` and music code;
+   - `tools/portable/`, `build/macos`, `build/windows`, `mc-app/build.rs`;
+   - native jobs in `release.yaml`, and the Windows and macOS runners in `ci.yml`.
+5. Keep `mc-client` compiling on the host so its unit tests still run, using `MemoryStorage` in place of `TempDir`.
+6. `release.yaml` builds the static bundle. Rewrite `RUNNING.md` and `README.md`; mark D3, D6 and D8 amended in `PLAN_v4.md`.
+
+**Exit:** a tagged release produces a folder that runs from any static HTTPS host.
+
+## 4. Order and dependencies
+
+`0 → 1 → 2 → 3 → 7`. Phases 4, 5 and 6 can run in parallel after 1; phase 5 needs the files from 2, and the save measurements in 6 need 3. The largest risks sit in Phase 0 (WebGPU here) and Phase 3 (saves).
+
+## 5. Verification
+
+| Layer | How |
+|---|---|
+| Simulation | Golden suite on host and on WASI in CI; soaks on demand |
+| Client logic | Existing `mc-client` unit tests on the host |
+| Storage | Shared queue tests on both backends; browser test that kills the tab mid-write |
+| Whole game | Playwright with scripted input: set up, create, play, reload, import, export |
+| Look and sound | Side-by-side checklist against native, then the Prism client |
+
+CI has no Mojang files, so browser tests that need the jar run locally; CI covers the build and the setup page's error paths.
+
+## 6. Risks
+
+| Risk | Response |
+|---|---|
+| WebGPU does not work on the dev machine | Phase 0 check A, before any porting |
+| Browser deletes stored worlds (cleared data, or Safari after a period without visits) | Ask for persistent storage; prominent export; tell players plainly |
+| Main thread overloads: simulation, meshing, rendering and audio share it | Phase 6 slicing, then a mesh worker |
+| Large worlds use too much memory, since region files are held whole | Measure on `testWorld` and a large world; if needed, load regions near the player ahead of time |
+| A crash loses recent play | Autosave limits it to seconds; the panic hook tells the player to reload |
+| Mojang changes the jar URL or its cross-origin header | File picker fallback; jar is cached after the first fetch |
+
+## 7. Owner items
+
+| # | Decide | By |
+|---|---|---|
+| 1 | **Where to host, and whether publicly.** `PLAN_v4.md` §7 relies on the repository being private, because the code is transcribed from decompiled source. A public page distributes that code in compiled form | Before any public deploy |
+| 2 | Confirm the performance targets | Start of Phase 6 |
+| 3 | Approve Gate W and the removal of native | Phase 7 |

@@ -84,6 +84,7 @@ build/                     icons, macOS .app template, Windows icon and installe
 
 The master plan is [`docs/PLAN_v4.md`](docs/PLAN_v4.md). Earlier versions and
 the blueprint are kept in `docs/` as history.
+The proposed move to the browser is [`docs/WEB_PORT_PLAN.md`](docs/WEB_PORT_PLAN.md).
 
 ## Credits
 
