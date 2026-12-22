@@ -74,7 +74,8 @@ fn failing_run_reports_line_and_field() {
     let dir = fixture("fail");
     let err = run(&dir, drive(true)).unwrap_err();
     assert!(matches!(err, GoldenError::Mismatch { .. }));
-    let text = err.to_string();
+    // Windows prints the file paths with backslashes.
+    let text = err.to_string().replace('\\', "/");
     println!("{text}");
     for needle in [
         "line 3 (t=0, e=\"rng\")",
