@@ -79,8 +79,9 @@ jobs:
       - name: Check format
         run: cargo fmt --all -- --check
   wasm-check:
-    # docs/WEB_PORT_PLAN.md Phase 0: the simulation crates stay buildable for the
-    # browser (PLAN_v4 D9). rust-toolchain.toml lists the wasm targets.
+    # docs/WEB_PORT_PLAN.md: the simulation crates (Phase 0, PLAN_v4 D9) and the
+    # browser client (Phase 1) stay buildable for the browser. rust-toolchain.toml
+    # lists the wasm targets.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,8 +97,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
       - name: Check the simulation crates for wasm32-unknown-unknown
         run: cargo check -p mc-core -p mc-nbt -p mc-sim --target wasm32-unknown-unknown
+      - name: Run clippy on the browser client
+        run: cargo clippy -p mc-client -p mc-app --target wasm32-unknown-unknown -- -Dwarnings
   golden-wasi:
     # docs/WEB_PORT_PLAN.md Phase 0, check B: the default golden suite as wasm, which
     # catches 32-bit usize and float differences. The checkout is mounted at its own

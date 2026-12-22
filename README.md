@@ -46,6 +46,10 @@ cargo test --workspace
 cargo clippy --workspace -- -Dwarnings
 ```
 
+The browser client (in progress, `docs/WEB_PORT_PLAN.md`) needs
+[trunk](https://trunkrs.dev) and a browser with WebGPU: `trunk serve --release`,
+then http://localhost:8080. It has no sound yet and does not save.
+
 Add `--features dev` to `cargo run` for Bevy dynamic linking during development.
 
 The release build is `cargo build --profile dist -p mc-app` (opt-level 3, LTO;
@@ -67,7 +71,8 @@ crates/
   mc-sim/                  the simulation: block, item, world, worldgen, entity, inventory, save
   mc-golden/               golden-fixture harness (serde, serde_json)
   mc-client/               Bevy shell: ClientPlugin
-  mc-app/                  the binary `mc_b173`: window, icon
+  mc-app/                  the binary `mc_b173`: native (command line, icon) and browser entry points
+web/  Trunk.toml           the browser client's page and its build (docs/WEB_PORT_PLAN.md)
 tools/oracle/              Java harness sources; build.sh, regen.sh
 tools/portable/            local portable-zip builder (tools/portable/README.md)
 b1.7.3-mmc-instance/       Prism Launcher instance export to import (b1.7.3.zip: instance.cfg, mmc-pack.json)

@@ -8,7 +8,6 @@
 //! `Random`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use mc_core::JavaRandom;
 
@@ -20,8 +19,9 @@ pub struct SoundPoolEntry {
     /// `installResource` passed it (`"step/grass1.ogg"`). The sound library
     /// identifies (and caches) a sound by this name.
     pub sound_name: String,
-    /// `soundUrl`: the file.
-    pub path: PathBuf,
+    /// `soundUrl`: the file, by its name in `resources/`
+    /// (`"newsound/step/grass1.ogg"`, [`crate::assets::ResourcesDir::read`]).
+    pub resource: String,
 }
 
 /// Why `addSound` failed. In Java the `substring`/`charAt` throws, and
@@ -93,14 +93,14 @@ impl SoundPool {
     pub fn add_sound(
         &mut self,
         name: &str,
-        path: PathBuf,
+        resource: &str,
     ) -> Result<&SoundPoolEntry, AddSoundError> {
         let var3 = name.to_string();
         let key = Self::pool_name(name, self.field_1657_b)?;
         let idx = self.all.len();
         self.all.push(SoundPoolEntry {
             sound_name: var3,
-            path,
+            resource: resource.to_string(),
         });
         self.name_to_entries.entry(key).or_default().push(idx);
         self.number_of_sound_pool_entries = self.number_of_sound_pool_entries.wrapping_add(1);
@@ -176,9 +176,9 @@ mod tests {
     fn variants_and_counts() {
         let mut p = SoundPool::new(0);
         for f in ["step/grass1.ogg", "step/grass2.ogg", "step/stone1.ogg"] {
-            p.add_sound(f, PathBuf::from(f)).unwrap();
+            p.add_sound(f, f).unwrap();
         }
-        assert!(p.add_sound("bad", PathBuf::new()).is_err());
+        assert!(p.add_sound("bad", "").is_err());
         assert_eq!(p.number_of_sound_pool_entries, 3);
         assert_eq!(p.name_count(), 2);
         let v: Vec<_> = p
@@ -197,7 +197,7 @@ mod tests {
         let names = ["x/a1.ogg", "x/a2.ogg", "x/a3.ogg", "x/a4.ogg"];
         let mut p = SoundPool::new(42);
         for f in names {
-            p.add_sound(f, PathBuf::from(f)).unwrap();
+            p.add_sound(f, f).unwrap();
         }
         let mut r = JavaRandom::new(42);
         for _ in 0..50 {
@@ -223,7 +223,7 @@ mod tests {
         let names = ["x/a1.ogg", "x/a2.ogg", "x/a3.ogg", "x/a4.ogg"];
         let mut p = SoundPool::new(42);
         for f in names {
-            p.add_sound(f, PathBuf::from(f)).unwrap();
+            p.add_sound(f, f).unwrap();
         }
         let got: Vec<_> = (0..8)
             .map(|_| {

@@ -147,7 +147,7 @@ impl SlotList for WorldSlotList<'_> {
         if var7.is_empty() {
             var7 = format!("{} {}", self.localized_world_text, var1 + 1);
         }
-        let var8 = detail_line(var6, crate::screenshot::local_time(var6.last_time_played));
+        let var8 = detail_line(var6, crate::platform::local_time(var6.last_time_played));
         let mut var11 = String::new();
         if var6.requires_conversion {
             var11 = format!("{} {}", self.localized_must_convert_text, var11);

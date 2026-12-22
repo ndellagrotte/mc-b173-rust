@@ -65,6 +65,7 @@ pub mod model;
 pub mod particles;
 pub mod paths;
 pub mod perf;
+pub mod platform;
 pub mod render;
 pub mod screenshot;
 pub mod script;
@@ -122,6 +123,34 @@ impl ClientConfig {
             username,
             start,
             script,
+        })
+    }
+
+    /// A configuration from files already in memory (the browser client,
+    /// docs/WEB_PORT_PLAN.md): the client jar's bytes and the resources.
+    pub fn from_memory(
+        jar: Vec<u8>,
+        resources: assets::ResourcesDir,
+        start: StartAction,
+    ) -> Result<Self, assets::AssetError> {
+        let paths = paths::ClientPaths {
+            data_dir: "".into(),
+            jar: "client.jar".into(),
+            resources: "resources".into(),
+        };
+        let jar = assets::JarAssets::from_bytes(&paths.jar, jar).map_err(|reason| {
+            assets::AssetError::Jar {
+                path: paths.jar.clone(),
+                reason,
+            }
+        })?;
+        Ok(ClientConfig {
+            paths,
+            jar,
+            resources,
+            username: None,
+            start,
+            script: None,
         })
     }
 }

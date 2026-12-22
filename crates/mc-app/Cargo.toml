@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Binary entry point: window and icon setup around mc-client"
+description = "Binary entry point, native and browser: window setup around mc-client"
 
 [[bin]]
 name = "mc_b173"
@@ -16,10 +16,28 @@ dev = ["bevy/dynamic_linking"]
 [dependencies]
 mc-client = { path = "../mc-client" }
 bevy.workspace = true
+log.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # libwayland-client is dlopen'd (winit's default), so portable Linux builds do not link it (tools/portable)
 winit = { workspace = true, features = ["wayland-dlopen"] }
 image.workspace = true
-log.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# `webgpu` takes precedence over `webgl2`, which `2d`/`3d`/`ui` bring in.
+bevy = { workspace = true, features = ["web", "webgpu"] }
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Crypto",
+    "Document",
+    "Element",
+    "Response",
+    "SubtleCrypto",
+    "Window",
+] }
 
 [build-dependencies]
 embed-resource = "1"

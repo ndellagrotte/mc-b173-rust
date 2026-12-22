@@ -3488,10 +3488,15 @@ name = "mc-app"
 version = "0.1.1"
 dependencies = [
  "bevy",
+ "console_error_panic_hook",
  "embed-resource",
  "image",
+ "js-sys",
  "log",
  "mc-client",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "winit",
 ]
 
@@ -3504,6 +3509,7 @@ dependencies = [
  "bevy_kira_audio",
  "blake3",
  "image",
+ "js-sys",
  "kira",
  "libc",
  "log",
@@ -3511,6 +3517,9 @@ dependencies = [
  "mc-sim",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
  "zip",
 ]
 
@@ -5702,6 +5711,7 @@ dependencies = [
  "smallvec",
  "static_assertions",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu-core",
  "wgpu-hal",

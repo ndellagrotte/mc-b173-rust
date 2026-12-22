@@ -57,7 +57,8 @@ harness presents the Vulkan surface at 60 Hz whatever the mode).
 | `input` | `MouseHelper`, `MovementInputFromOptions`, `MouseFilter`, LWJGL `Mouse`/`Keyboard` | the buffered events `runTick` drains, live key/button state, cursor grab |
 | `camera` | `EntityRenderer` (camera half) | `updateRenderer`, `getMouseOver`, `getFOVModifier`, `hurtCameraEffect`, `setupViewBobbing`, `orientCamera`, `setupCameraTransform`; the Bevy `Camera3d` (`MainCamera`, `McProjection`, `CameraState`) |
 | `storage` | — (D9) | the native `Storage` (atomic write-then-rename) and the wall `Clock` |
-| `assets`, `lang` | `TexturePackDefault`/`TexturePackBase` (paths), `StringTranslate` | the jar (indexed in memory; PNG → RGBA / Bevy `Image`), `resources/`, the translation table |
+| `platform` | — | what differs between the native and the browser client: the storage behind the data directory, files handed to the player, local time, the frame limit's wait (`docs/WEB_PORT_PLAN.md`) |
+| `assets`, `lang` | `TexturePackDefault`/`TexturePackBase` (paths), `StringTranslate` | the jar (indexed in memory; PNG → RGBA / Bevy `Image`), `resources/` (a directory, or files in memory), the translation table |
 | `session` | `Session` | the player name |
 | `loading` | `LoadingScreenRenderer`, `IProgressUpdate` | the loading screen's text and progress (drawn by WP-3.6) |
 | `app` | `GuiScreen` (two flags), `ScaledResolution` | `AppState` (`Title`, `Loading`, `InGame`, `Paused`), the screen slot |
@@ -279,7 +280,7 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
 - `.mus` records are decoded (`sound::mus`) before kira sees them. Short
   sounds are decoded once and cached as `bevy_kira_audio` sources; music and
   records are read on the async task pool and then *streamed*, as paulscode
-  streamed them, on a second kira manager (`sound::StreamOutput`, opened on
+  streamed them, on a second kira manager (`sound::music::MusicOutput`, opened on
   the first music or record play), since `bevy_kira_audio` only plays fully
   decoded sounds.
 - Within a frame the shell's `ClientEvent`s, `ClientSound`s and the

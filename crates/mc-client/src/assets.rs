@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
@@ -233,9 +234,26 @@ pub struct Lang(pub StringTranslate);
 /// `music/`, `newmusic/` subdirectories `Minecraft.installResource`
 /// (Minecraft.java:1380-1396) hands to the sound manager. Downloading is
 /// deferred (D2); the directory is the user's.
+///
+/// The files are read from the directory, or from memory where there is no
+/// file system (the browser, docs/WEB_PORT_PLAN.md). The default is empty.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct ResourcesDir {
-    root: PathBuf,
+    source: ResourcesSource,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ResourcesSource {
+    /// The directory.
+    Dir(PathBuf),
+    /// Every file, by resource name.
+    Memory(Arc<BTreeMap<String, Vec<u8>>>),
+}
+
+impl Default for ResourcesDir {
+    fn default() -> Self {
+        Self::from_files(BTreeMap::new())
+    }
 }
 
 impl ResourcesDir {
@@ -243,7 +261,7 @@ impl ResourcesDir {
     pub fn open(root: &Path) -> Result<Self, AssetError> {
         if root.is_dir() {
             Ok(ResourcesDir {
-                root: root.to_path_buf(),
+                source: ResourcesSource::Dir(root.to_path_buf()),
             })
         } else {
             Err(AssetError::Resources {
@@ -252,20 +270,40 @@ impl ResourcesDir {
         }
     }
 
-    /// The directory.
-    pub fn root(&self) -> &Path {
-        &self.root
+    /// A directory held in memory: its files by resource name
+    /// (`"newsound/random/click.ogg"`).
+    pub fn from_files(files: BTreeMap<String, Vec<u8>>) -> Self {
+        ResourcesDir {
+            source: ResourcesSource::Memory(Arc::new(files)),
+        }
     }
 
-    /// The file of a resource name as `installResource` receives it
-    /// (`"newsound/random/click.ogg"`, `/`-separated, relative), whether or
-    /// not it exists.
-    pub fn resolve(&self, name: &str) -> PathBuf {
-        let mut p = self.root.clone();
-        for c in name.trim_start_matches('/').split('/') {
-            p.push(c);
+    /// The names of all files as `installResource` receives them
+    /// (`/`-separated, relative), each directory's entries sorted by name.
+    /// The directory is read anew by every call.
+    pub fn list(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        match &self.source {
+            ResourcesSource::Dir(root) => list_files(root, "", &mut names),
+            ResourcesSource::Memory(files) => names.extend(files.keys().cloned()),
         }
-        p
+        names.sort_by(|a, b| a.split('/').cmp(b.split('/')));
+        names
+    }
+
+    /// The bytes of a file of [`Self::list`].
+    pub fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        match &self.source {
+            ResourcesSource::Dir(root) => {
+                let mut p = root.clone();
+                p.extend(name.split('/'));
+                std::fs::read(p)
+            }
+            ResourcesSource::Memory(files) => files
+                .get(name)
+                .cloned()
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+        }
     }
 
     /// `installResource`'s routing (Minecraft.java:1380-1396): the
@@ -286,6 +324,23 @@ impl ResourcesDir {
             return None;
         };
         Some((kind, var1))
+    }
+}
+
+/// `loadResource`'s recursion over the files below `dir`, unsorted.
+// src: ThreadDownloadResources.java:67-82
+fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+        let path = e.path();
+        if path.is_dir() {
+            list_files(&path, &format!("{name}/"), out);
+        } else {
+            out.push(name);
+        }
     }
 }
 
@@ -331,6 +386,31 @@ mod tests {
         );
         assert_eq!(ResourcesDir::install_resource_kind("sound3/x.ogg"), None);
         assert_eq!(ResourcesDir::install_resource_kind("nodir"), None);
+    }
+
+    /// A directory and the same files in memory list and read alike, with
+    /// each directory's entries in name order (`a.b` after `a/`, although
+    /// `.` sorts before `/`).
+    #[test]
+    fn resources_from_a_directory_and_from_memory() {
+        let names = ["sound/a/x.ogg", "sound/a.ogg", "sound/b1.ogg"];
+        let d = crate::storage::tests::TempDir::new("resources");
+        let mut files = BTreeMap::new();
+        for n in names {
+            let p = d.0.join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, n).unwrap();
+            files.insert(n.to_string(), n.as_bytes().to_vec());
+        }
+        for r in [
+            ResourcesDir::open(&d.0).unwrap(),
+            ResourcesDir::from_files(files),
+        ] {
+            assert_eq!(r.list(), names);
+            assert_eq!(r.read(names[0]).unwrap(), names[0].as_bytes());
+            assert!(r.read("sound/none.ogg").is_err());
+        }
+        assert!(ResourcesDir::default().list().is_empty());
     }
 
     /// Against the real jar when it is present (D8: it is never committed).

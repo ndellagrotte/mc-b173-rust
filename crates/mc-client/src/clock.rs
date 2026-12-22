@@ -14,7 +14,8 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// `System.currentTimeMillis()`.
 pub fn current_time_millis() -> i64 {

@@ -1,0 +1,44 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #000;
+  color: #fff;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+/* Sized by the page alone, never by the canvas inside it. */
+#screen {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+#game {
+  display: block;
+  outline: none;
+}
+
+#status,
+#error {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 2rem;
+  display: grid;
+  place-content: center;
+}
+
+/* Both are over the canvas: gone when there is nothing to say. */
+#status:empty,
+#error:empty {
+  display: none;
+}
+
+#error {
+  background: #000;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}

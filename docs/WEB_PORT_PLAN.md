@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phase 0 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 and 1 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -58,7 +58,7 @@ Each phase ends in something that runs. Native must still build, and `cargo test
 **Results (2026-12-22)**
 
 - **Tools:** Rust 1.99.0, `trunk` 0.22.3, `wasmtime` 52.0.0, `wasm-bindgen` 0.2.129, on Fedora 45 Asahi (aarch64, 16K pages). All prebuilt binaries work.
-- **Check A: pass.** Bevy's hosted WebGPU example (`bevy.org/examples-webgpu/`, 3D Scene) renders in Firefox 162 with no flags. Chrome is not installed and was not tried.
+- **Check A: pass.** Bevy's hosted WebGPU example (`bevy.org/examples-webgpu/`, 3D Scene) renders in Firefox 162 with `dom.webgpu.enabled` set to true in `about:config`. A fresh Firefox profile here has no WebGPU without it (corrected in Phase 1; the note first said "no flags", but the profile used had the preference set). Chrome is not installed and was not tried.
 - **Check B: pass.** On WASI, 724 default tests pass and none fail; all five soaks match the oracle, at 885-1,323 ticks/s with the five running at once. Not run on WASI: two `#[should_panic]` tests (a wasm panic aborts, so the test harness skips them) and two tests that need the oracle build.
 - **Found and fixed:** `jmath::sqrt` returned a NaN with the wrong sign bit for negative inputs. It failed three `math_sweep_report` tests on wasm and on native ARM alike. x86-64 hardware already gives the expected bits.
 
@@ -85,6 +85,17 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 9. Add `web/index.html`, `web/style.css`, `Trunk.toml`, and a panic hook that shows the error on the page.
 
 **Exit:** `trunk serve` shows the title screen; a new world generates and renders, silent and unsaved.
+
+**Results (2026-12-22)**
+
+- **Pass**, in headless Firefox 162 on the dev machine, driven over WebDriver BiDi: title screen, options, Create New World, terrain generation, walking and looking around, F3.
+- **Also checked:** F2 downloads a PNG named in local time; a failed download, a 404 and a file with the wrong SHA-1 each show their own message, as do missing WebGPU and a panic. "Power saver" updates 38.7 times a second whatever the display does.
+- **Against native:** seed 5 seen from the same place (107.5, 71.62, 72.5) shows the same terrain, trees and shoreline in both clients. Spawn points differ from run to run in both, as in vanilla (the search uses a clock-seeded `Random`), so compare by coordinates.
+- **Choices:** the stack size is set in `mc-app/build.rs`, not in `RUSTFLAGS`, so every way of building gets it. `MusicOutput` (`sound/music.rs`) replaces `StreamOutput`; its browser half ends each track at once. The jar relies on the browser's HTTP cache (Mojang allows 14 days) until Phase 2 stores it.
+- **Not checked:** a visible browser window, so real frame rates and mouse capture are open. Headless Firefox delivers only about 30-50 frames a second here.
+- **For Phase 6:** the release `.wasm` is 120 MB, 19 MB with gzip, before `wasm-opt`. About one section is rebuilt per frame, as section 2 predicted for the mesh budget, so distant terrain is still filling in 20 seconds after a world opens. Item 3 there should fix most of it.
+- **Before Phase 2:** the dev machine's Prism instance has never been launched and has no `resources/`, so the zip import has nothing real to test with, and the tests that use real sounds skip themselves. Launch it once from Prism.
+- **Memory while building:** a release wasm build and a native test build together exhaust the dev machine's 7.5 GB. Run them one after the other.
 
 ### Phase 2: First-run setup
 

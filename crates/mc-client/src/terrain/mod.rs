@@ -76,6 +76,7 @@ pub mod world_renderer;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
+use bevy::winit::WinitSettings;
 use mc_sim::world::events::WorldEvent;
 
 use crate::GameFrameSet;
@@ -85,6 +86,7 @@ use crate::debug::DebugSources;
 use crate::events::{ClientEvent, WorldEventMsg};
 use crate::fog::FogState;
 use crate::game::{FrameView, Game};
+use crate::platform;
 use crate::settings::SettingsEffect;
 use crate::sky;
 use crate::textures::{Colorizers, TERRAIN_PNG, Textures, TexturesSet};
@@ -301,24 +303,35 @@ pub fn mark_render_end(game: NonSend<Game>, mut terrain: ResMut<Terrain>) {
 /// LWJGL's vsync on). Vanilla sleeps before taking `renderEndNanoTime` and
 /// drawing the GUI; here the sleep ends the frame (`Last`), right before
 /// [`mark_render_end`] takes the time, which gives the same period. The
-/// binary's `--vsync on` additionally waits for the display. No sleep on the
+/// binary's `--vsync on` additionally waits for the display. A browser page
+/// cannot sleep and skips frames instead
+/// ([`platform::limit_frame_rate`]). No sleep on the
 /// loading screen's frames: vanilla's `func_6255_d` blocks the run loop, so
 /// `updateCameraAndRender` (and its sleep) does not run while a world loads
 /// (Minecraft.java:1294, :1346-1378, LoadingScreenRenderer.java:59-122).
 // src: EntityRenderer.java:364-372, :381-391, :403-416
-pub fn power_saver_sleep(game: NonSend<Game>, terrain: Res<Terrain>) {
-    if game.pending.is_some() {
-        return;
-    }
-    let s = &game.game_settings;
-    if let Some(ms) = power_saver_sleep_ms(
-        s.limit_framerate,
-        game.the_world.is_some(),
-        terrain.render_end_nano_time,
-        clock::nano_time(),
-    ) {
-        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
-    }
+pub fn power_saver_sleep(
+    game: NonSend<Game>,
+    terrain: Res<Terrain>,
+    mut winit: ResMut<WinitSettings>,
+) {
+    let loading = game.pending.is_some();
+    let limit = game.game_settings.limit_framerate;
+    let sleep_ms = if loading {
+        None
+    } else {
+        power_saver_sleep_ms(
+            limit,
+            game.the_world.is_some(),
+            terrain.render_end_nano_time,
+            clock::nano_time(),
+        )
+    };
+    platform::limit_frame_rate(
+        winit.bypass_change_detection(),
+        limit == 2 && !loading,
+        sleep_ms,
+    );
 }
 
 /// [`power_saver_sleep`]'s arithmetic: the milliseconds to sleep, if any.

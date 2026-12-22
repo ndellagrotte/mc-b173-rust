@@ -422,7 +422,7 @@ mod tests {
     fn entry() -> SoundPoolEntry {
         SoundPoolEntry {
             sound_name: "a.ogg".into(),
-            path: "a.ogg".into(),
+            resource: "a.ogg".into(),
         }
     }
 

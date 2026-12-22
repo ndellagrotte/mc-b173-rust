@@ -126,9 +126,10 @@ use crate::input::{InputEvent, InputQueue, MouseHelper, MovementInputFromOptions
 use crate::keys;
 use crate::loading::{IProgressUpdate, LoadingScreenRenderer};
 use crate::paths::{ClientPaths, SAVES_DIR};
+use crate::platform;
 use crate::session::Session;
 use crate::settings::{self, EnumOptions, GameSettings};
-use crate::storage::{FsStorage, WallClock};
+use crate::storage::WallClock;
 use crate::timer::Timer;
 
 /// `Block.grass.blockID` (Minecraft.java:923).
@@ -456,18 +457,14 @@ impl Game {
     ) -> Result<Game, String> {
         let now = clock::current_time_millis();
         let nano = clock::nano_time();
-        // Saves are written behind, region files incrementally (WP-4.3,
-        // `storage` module docs).
-        let mut fs = FsStorage::new(&paths.data_dir)
-            .map_err(|e| format!("cannot use the data directory: {e}"))?
-            .with_write_behind();
+        let mut fs = platform::open_storage(&paths.data_dir)?;
         // src: Minecraft.java:238 (new GameSettings(this, mcDataDir))
-        let game_settings = settings::load_options(&mut fs);
+        let game_settings = settings::load_options(&mut *fs);
         // src: Minecraft.java:247 (new StatFileWriter(session, mcDataDir))
         let stat_file_writer =
-            StatFileWriter::open(&mut fs, "", &session.username, &achievement_map)
+            StatFileWriter::open(&mut *fs, "", &session.username, &achievement_map)
                 .map_err(|e| format!("cannot read the stats: {e}"))?;
-        let store = SaveStore::shared(Box::new(fs), Box::new(WallClock));
+        let store = SaveStore::shared(fs, Box::new(WallClock));
         // src: Minecraft.java:237
         let save_loader = SaveConverterMcRegion::new(store.clone(), SAVES_DIR);
         Ok(Game {

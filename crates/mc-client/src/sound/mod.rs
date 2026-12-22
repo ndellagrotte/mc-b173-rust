@@ -31,11 +31,11 @@
 pub mod aux_sfx;
 pub mod library;
 pub mod mus;
+pub mod music;
 pub mod pool;
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
-use std::path::Path;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
@@ -44,11 +44,9 @@ use bevy_kira_audio::{
     Audio, AudioControl, AudioInstance, AudioPlugin, AudioSource, AudioSystemSet, AudioTween,
     PlaybackState,
 };
-use kira::sound::FromFileError;
+use kira::Tween;
 use kira::sound::PlaybackState as KiraState;
 use kira::sound::static_sound::StaticSoundHandle;
-use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
-use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Tween};
 use mc_core::JavaRandom;
 use mc_sim::world::events::WorldEvent;
 
@@ -60,6 +58,7 @@ use crate::{GameFrameSet, clock};
 
 use self::aux_sfx::{AuxSound, aux_sfx_sound};
 use self::library::{ATTENUATION_LINEAR, Command, SoundLibrary};
+use self::music::{Levels, MusicHandle, MusicOutput};
 use self::pool::{SoundPool, SoundPoolEntry};
 
 /// The source name of the background music.
@@ -233,26 +232,22 @@ impl SoundManager {
 
     /// `addSound(name, file)`.
     // src: SoundManager.java:80-82
-    pub fn add_sound(&mut self, name: &str, path: &Path) -> Result<(), pool::AddSoundError> {
-        self.sound_pool_sounds
-            .add_sound(name, path.to_path_buf())
-            .map(|_| ())
+    pub fn add_sound(&mut self, name: &str, resource: &str) -> Result<(), pool::AddSoundError> {
+        self.sound_pool_sounds.add_sound(name, resource).map(|_| ())
     }
 
     /// `addStreaming(name, file)`.
     // src: SoundManager.java:84-86
-    pub fn add_streaming(&mut self, name: &str, path: &Path) -> Result<(), pool::AddSoundError> {
+    pub fn add_streaming(&mut self, name: &str, resource: &str) -> Result<(), pool::AddSoundError> {
         self.sound_pool_streaming
-            .add_sound(name, path.to_path_buf())
+            .add_sound(name, resource)
             .map(|_| ())
     }
 
     /// `addMusic(name, file)`.
     // src: SoundManager.java:88-90
-    pub fn add_music(&mut self, name: &str, path: &Path) -> Result<(), pool::AddSoundError> {
-        self.sound_pool_music
-            .add_sound(name, path.to_path_buf())
-            .map(|_| ())
+    pub fn add_music(&mut self, name: &str, resource: &str) -> Result<(), pool::AddSoundError> {
+        self.sound_pool_music.add_sound(name, resource).map(|_| ())
     }
 
     /// `playRandomMusicIfReady()`, once per unpaused tick: while neither
@@ -601,16 +596,14 @@ impl SoundManager {
     /// here so the pools (and so the random picks) are reproducible.
     // src: ThreadDownloadResources.java:67-82, Minecraft.java:1380-1396
     pub fn install_resources(&mut self, resources: &ResourcesDir) {
-        let mut files = Vec::new();
-        list_files(resources.root(), "", &mut files);
-        for (name, path) in files {
+        for name in resources.list() {
             let r = match name.find('/') {
                 // installResource: substring(0, indexOf("/")) throws without a '/'
                 None => Err(pool::AddSoundError(name.clone())),
                 Some(_) => match ResourcesDir::install_resource_kind(&name) {
-                    Some((SoundPoolKind::Sound, rest)) => self.add_sound(rest, &path),
-                    Some((SoundPoolKind::Streaming, rest)) => self.add_streaming(rest, &path),
-                    Some((SoundPoolKind::Music, rest)) => self.add_music(rest, &path),
+                    Some((SoundPoolKind::Sound, rest)) => self.add_sound(rest, &name),
+                    Some((SoundPoolKind::Streaming, rest)) => self.add_streaming(rest, &name),
+                    Some((SoundPoolKind::Music, rest)) => self.add_music(rest, &name),
                     None => Ok(()),
                 },
             };
@@ -648,26 +641,6 @@ pub fn record_playing_message(name: &str) -> String {
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct RecordPlayingMessage(pub String);
 
-/// `loadResource`'s recursion, names sorted (see
-/// [`SoundManager::install_resources`]).
-#[allow(clippy::disallowed_methods)]
-fn list_files(dir: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let path = e.path();
-        if path.is_dir() {
-            list_files(&path, &format!("{prefix}{name}/"), out);
-        } else {
-            out.push((format!("{prefix}{name}"), path));
-        }
-    }
-}
-
 // ---- Bevy side -------------------------------------------------------------------------
 
 /// The audio plugin (registered by [`crate::ClientPlugin`]).
@@ -682,7 +655,7 @@ impl Plugin for SoundPlugin {
         m.log = std::env::var_os("MC_SOUND_LOG").is_some_and(|v| v == "1");
         app.insert_resource(m)
             .init_resource::<KiraBackend>()
-            .insert_non_send(StreamOutput::default())
+            .insert_non_send(MusicOutput::default())
             .add_message::<RecordPlayingMessage>()
             .add_systems(Startup, sound_startup)
             .add_systems(Update, process_sound_messages.after(GameFrameSet))
@@ -794,7 +767,7 @@ fn client_sound(m: &mut SoundManager, game: &mut Game, resources: &ResourcesDir,
 /// (EntityPlayerSP.java:58-59); the port's world change blocks the frame
 /// that raised it for seconds. The calls go through the `SoundManager` as
 /// usual; the static plays among the library's commands start on kira's
-/// own audio thread ([`StreamOutput`]'s manager) rather than as
+/// own audio thread ([`MusicOutput`]'s manager) rather than as
 /// `bevy_kira_audio` commands, which only `PostUpdate` would run. Later
 /// updates and stops reach them like any other play.
 pub fn play_client_sounds_now(bw: &mut World, sounds: Vec<ClientSound>) {
@@ -813,11 +786,12 @@ pub fn play_client_sounds_now(bw: &mut World, sounds: Vec<ClientSound>) {
     let r = bw.run_system_once(
         |m: ResMut<SoundManager>,
          be: ResMut<KiraBackend>,
-         out: NonSendMut<StreamOutput>,
+         out: NonSendMut<MusicOutput>,
+         resources: Res<ResourcesDir>,
          audio: Res<Audio>,
          sources: ResMut<Assets<AudioSource>>,
          instances: ResMut<Assets<AudioInstance>>| {
-            apply_commands(m, be, out, audio, sources, instances, true);
+            apply_commands(m, be, out, resources, audio, sources, instances, true);
         },
     );
     if let Err(e) = r {
@@ -829,10 +803,10 @@ pub fn play_client_sounds_now(bw: &mut World, sounds: Vec<ClientSound>) {
 struct Live {
     /// A static sound's `bevy_kira_audio` instance.
     instance: Option<Handle<AudioInstance>>,
-    /// A streaming sound (music, records) on [`StreamOutput`]'s manager.
-    stream: Option<StreamingSoundHandle<FromFileError>>,
+    /// A streaming sound (music, records) on [`MusicOutput`].
+    stream: Option<MusicHandle>,
     /// A static sound started at once ([`play_client_sounds_now`]) on
-    /// [`StreamOutput`]'s manager.
+    /// [`MusicOutput`].
     direct: Option<StaticSoundHandle>,
     /// A streaming sound's file being read off the main thread.
     reading: Option<Task<Result<FileBytes, String>>>,
@@ -849,38 +823,20 @@ struct Live {
     name: String,
 }
 
+impl Live {
+    fn levels(&self) -> Levels {
+        Levels {
+            gain: self.gain,
+            pan: self.mono.then_some(self.pan),
+            pitch: self.pitch,
+        }
+    }
+}
+
 /// A file's bytes (`.mus` already decoded) and whether it is mono.
 struct FileBytes {
     bytes: Vec<u8>,
     mono: bool,
-}
-
-/// The kira manager that plays the streaming sources (music and records),
-/// as paulscode streamed them (`backgroundMusic` / `newStreamingSource`,
-/// SoundManager.java:103, :148): `bevy_kira_audio` only plays fully decoded
-/// `StaticSoundData`, which for a 3-6 minute track is 60-130 MB of PCM and
-/// seconds of decoding before the first sample. Opened on the first
-/// streaming play (non-send: it owns the output stream).
-#[derive(Default)]
-pub struct StreamOutput {
-    manager: Option<AudioManager<DefaultBackend>>,
-    /// Opening the manager failed (no device): streaming plays end at once.
-    failed: bool,
-}
-
-impl StreamOutput {
-    fn manager(&mut self) -> Option<&mut AudioManager<DefaultBackend>> {
-        if self.manager.is_none() && !self.failed {
-            match AudioManager::<DefaultBackend>::new(AudioManagerSettings::default()) {
-                Ok(m) => self.manager = Some(m),
-                Err(e) => {
-                    warn!("sound: cannot open the streaming output: {e:?}");
-                    self.failed = true;
-                }
-            }
-        }
-        self.manager.as_mut()
-    }
 }
 
 /// The kira side of [`library`]: decoded sounds (cached by `soundName`, as
@@ -908,49 +864,27 @@ fn decibels(gain: f32) -> Decibels {
 }
 
 /// Reads a file (`.mus` through [`mus::decode_mus`]).
-#[allow(clippy::disallowed_methods)]
-fn read_file(entry: &SoundPoolEntry) -> Result<FileBytes, String> {
-    let mut bytes =
-        std::fs::read(&entry.path).map_err(|e| format!("{}: {e}", entry.path.display()))?;
+fn read_file(resources: &ResourcesDir, entry: &SoundPoolEntry) -> Result<FileBytes, String> {
+    let mut bytes = resources
+        .read(&entry.resource)
+        .map_err(|e| format!("{}: {e}", entry.resource))?;
     if entry.sound_name.to_ascii_lowercase().ends_with(".mus") {
-        let file = entry
-            .path
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        bytes = mus::decode_mus(&file, bytes);
+        let file = entry.resource.rsplit('/').next().unwrap_or_default();
+        bytes = mus::decode_mus(file, bytes);
     }
     let mono = vorbis_channels(&bytes) == Some(1);
     Ok(FileBytes { bytes, mono })
 }
 
 /// Reads and fully decodes a static sound; `(sound, mono)`.
-fn decode_file(entry: &SoundPoolEntry) -> Result<(StaticSoundData, bool), String> {
-    let f = read_file(entry)?;
+fn decode_file(
+    resources: &ResourcesDir,
+    entry: &SoundPoolEntry,
+) -> Result<(StaticSoundData, bool), String> {
+    let f = read_file(resources, entry)?;
     let sound = StaticSoundData::from_cursor(Cursor::new(f.bytes))
-        .map_err(|e| format!("{}: {e}", entry.path.display()))?;
+        .map_err(|e| format!("{}: {e}", entry.resource))?;
     Ok((sound, f.mono))
-}
-
-/// Starts a streaming sound on the streaming manager with its current gain,
-/// pan and pitch.
-fn start_stream(
-    out: &mut StreamOutput,
-    f: FileBytes,
-    l: &Live,
-    path: &str,
-) -> Result<StreamingSoundHandle<FromFileError>, String> {
-    let mut data = StreamingSoundData::from_cursor(Cursor::new(f.bytes))
-        .map_err(|e| format!("{path}: {e}"))?
-        .volume(decibels(l.gain))
-        .playback_rate(l.pitch as f64);
-    if l.mono {
-        data = data.panning(l.pan);
-    }
-    let m = out
-        .manager()
-        .ok_or_else(|| format!("{path}: no streaming output"))?;
-    m.play(data).map_err(|e| format!("{path}: {e}"))
 }
 
 /// The channel count of an OGG Vorbis stream's identification header.
@@ -969,20 +903,23 @@ fn is_playing_state(s: &PlaybackState) -> bool {
 fn apply_sound_commands(
     m: ResMut<SoundManager>,
     be: ResMut<KiraBackend>,
-    out: NonSendMut<StreamOutput>,
+    out: NonSendMut<MusicOutput>,
+    resources: Res<ResourcesDir>,
     audio: Res<Audio>,
     sources: ResMut<Assets<AudioSource>>,
     instances: ResMut<Assets<AudioInstance>>,
 ) {
-    apply_commands(m, be, out, audio, sources, instances, false);
+    apply_commands(m, be, out, resources, audio, sources, instances, false);
 }
 
 /// [`apply_sound_commands`]; with `direct`, static plays start at once on
-/// [`StreamOutput`]'s manager ([`play_client_sounds_now`]).
+/// [`MusicOutput`]'s manager ([`play_client_sounds_now`]).
+#[allow(clippy::too_many_arguments)]
 fn apply_commands(
     mut m: ResMut<SoundManager>,
     mut be: ResMut<KiraBackend>,
-    mut out: NonSendMut<StreamOutput>,
+    mut out: NonSendMut<MusicOutput>,
+    resources: Res<ResourcesDir>,
     audio: Res<Audio>,
     mut sources: ResMut<Assets<AudioSource>>,
     mut instances: ResMut<Assets<AudioInstance>>,
@@ -1007,7 +944,7 @@ fn apply_commands(
             if let Some(e) = h.pop_error() {
                 warn!("sound: cannot decode {}: {e}", l.name);
             }
-            if h.state() == KiraState::Stopped {
+            if h.is_stopped() {
                 ended.push(id);
             }
             continue;
@@ -1058,7 +995,8 @@ fn apply_commands(
         let l = be.live.get_mut(&id).expect("live");
         let r = r.and_then(|f| {
             l.mono = f.mono;
-            start_stream(out, f, l, &l.name)
+            out.play(f.bytes, l.levels())
+                .map_err(|e| format!("{}: {e}", l.name))
         });
         match r {
             Ok(h) => l.stream = Some(h),
@@ -1100,14 +1038,15 @@ fn apply_commands(
                 };
                 if streaming {
                     // music and records: read off the main thread, then
-                    // streamed (StreamOutput), not cached
+                    // streamed (MusicOutput), not cached
                     let e = entry.clone();
+                    let res = resources.clone();
                     let pool = AsyncComputeTaskPool::get_or_init(Default::default);
-                    l.reading = Some(pool.spawn(async move { read_file(&e) }));
+                    l.reading = Some(pool.spawn(async move { read_file(&res, &e) }));
                 } else {
                     let cached =
                         be.cache.entry(entry.sound_name.clone()).or_insert_with(
-                            || match decode_file(&entry) {
+                            || match decode_file(&resources, &entry) {
                                 Ok((sound, mono)) => {
                                     Some((sources.add(AudioSource { sound }), mono))
                                 }
@@ -1146,11 +1085,9 @@ fn apply_commands(
                 if let Some(l) = be.live.get_mut(&id) {
                     l.gain = gain;
                     l.pan = pan;
+                    let levels = l.levels();
                     if let Some(s) = l.stream.as_mut() {
-                        s.set_volume(decibels(gain), Tween::default());
-                        if l.mono {
-                            s.set_panning(pan, Tween::default());
-                        }
+                        s.set_levels(levels);
                     } else if let Some(s) = l.direct.as_mut() {
                         s.set_volume(decibels(gain), Tween::default());
                         if l.mono {
@@ -1167,15 +1104,15 @@ fn apply_commands(
                             l.pending_update = true;
                         }
                     }
-                    // (still reading: start_stream uses gain/pan)
+                    // (still reading: the play uses gain/pan)
                 }
             }
             Command::Stop { id } => {
                 if let Some(mut l) = be.live.remove(&id) {
                     if let Some(s) = l.stream.as_mut() {
-                        s.stop(Tween::default());
+                        let position = s.stop();
                         if log {
-                            info!("sound: stream {} stopped at {:.2} s", l.name, s.position());
+                            info!("sound: stream {} stopped at {position:.2} s", l.name);
                         }
                     }
                     if let Some(h) = &l.instance
@@ -1195,18 +1132,14 @@ fn apply_commands(
     }
 }
 
-/// Starts a static sound at once on [`StreamOutput`]'s manager with its
-/// current gain, pan and pitch (`None` without an output).
+/// Starts a static sound at once on [`MusicOutput`] with its current levels
+/// (`None` without an output there).
 fn start_direct(
-    out: &mut StreamOutput,
+    out: &mut MusicOutput,
     data: StaticSoundData,
     l: &Live,
 ) -> Option<StaticSoundHandle> {
-    let mut data = data.volume(decibels(l.gain)).playback_rate(l.pitch as f64);
-    if l.mono {
-        data = data.panning(l.pan);
-    }
-    match out.manager()?.play(data) {
+    match out.play_static(data, l.levels())? {
         Ok(h) => Some(h),
         Err(e) => {
             warn!("sound: cannot play {}: {e}", l.name);
@@ -1229,7 +1162,6 @@ fn start(audio: &Audio, h: Handle<AudioSource>, l: &Live) -> Handle<AudioInstanc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[derive(Default)]
     struct Host {
@@ -1263,13 +1195,11 @@ mod tests {
         let mut m = SoundManager::with_seeds([1, 2, 3, 4]);
         m.load_sound_settings(h);
         for f in ["step/grass1.ogg", "step/grass2.ogg", "random/click.ogg"] {
-            m.add_sound(f, &PathBuf::from(f)).unwrap();
+            m.add_sound(f, f).unwrap();
         }
-        m.add_streaming("13.mus", &PathBuf::from("13.mus")).unwrap();
-        m.add_streaming("cat.ogg", &PathBuf::from("cat.ogg"))
-            .unwrap();
-        m.add_music("calm1.ogg", &PathBuf::from("calm1.ogg"))
-            .unwrap();
+        m.add_streaming("13.mus", "13.mus").unwrap();
+        m.add_streaming("cat.ogg", "cat.ogg").unwrap();
+        m.add_music("calm1.ogg", "calm1.ogg").unwrap();
         m
     }
 
@@ -1494,9 +1424,7 @@ mod tests {
         let mut m = manager(&mut h);
         m.ticks_before_music = 0;
         m.play_random_music_if_ready();
-        let dir = std::env::temp_dir().join("mc_b173_sound_test_empty");
-        let _ = std::fs::create_dir_all(&dir);
-        let res = ResourcesDir::open(&dir).unwrap();
+        let res = ResourcesDir::default();
         m.force_reload(&mut h, &res);
         assert!(m.loaded);
         assert!(lib(&mut m).playing(BG_MUSIC));
@@ -1551,6 +1479,6 @@ mod tests {
         assert!(m.sound_pool_music.number_of_sound_pool_entries > 0);
         // a click decodes
         let e = m.sound_pool_sounds.variants("random.click")[0].clone();
-        assert!(decode_file(&e).is_ok());
+        assert!(decode_file(&res, &e).is_ok());
     }
 }

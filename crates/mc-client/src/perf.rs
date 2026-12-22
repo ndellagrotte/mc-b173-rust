@@ -39,9 +39,9 @@
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use bevy::prelude::*;
+use web_time::Instant;
 
 use crate::app::AppState;
 use crate::clock;

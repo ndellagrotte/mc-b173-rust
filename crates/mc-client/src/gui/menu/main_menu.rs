@@ -156,7 +156,7 @@ impl Screen for GuiMainMenu {
 
     // src: GuiMainMenu.java:44-73
     fn init_gui(&mut self, ctx: &mut ScreenCtx) {
-        let now = crate::screenshot::local_time(clock::current_time_millis());
+        let now = crate::platform::local_time(clock::current_time_millis());
         if let Some(s) = date_splash(now.month, now.day) {
             self.splash_text = s.to_string();
         }

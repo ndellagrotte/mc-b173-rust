@@ -11,7 +11,7 @@ mc-core = { path = "../mc-core" }
 mc-sim = { path = "../mc-sim" }
 bevy.workspace = true
 bevy_kira_audio.workspace = true
-# Streaming playback of music and records (WP-3.8, sound::StreamOutput):
+# Streaming playback of music and records (WP-3.8, sound::music):
 # bevy_kira_audio plays only fully decoded sounds. The same kira as
 # bevy_kira_audio's (0.12, `cpal`; its `ogg` feature unifies in).
 kira = { version = "0.12.1", default-features = false, features = ["cpal"] }
@@ -26,11 +26,20 @@ zip.workspace = true
 # The world export's chunk digests (WP-4.5, export.rs): the same blake3 as
 # the Tier S `chunk_digest` lines of mc-golden.
 blake3.workspace = true
+# The clocks: `std::time` on native targets, `performance.now()` and
+# `Date.now()` in a browser, where std's panic (docs/WEB_PORT_PLAN.md).
+web-time = "1"
 
 [target.'cfg(unix)'.dependencies]
 # `localtime_r` for the screenshot file name (ScreenShotHelper's local-time
 # `SimpleDateFormat`); std has no time-zone access.
 libc = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The browser half of `platform`: `Date` and downloads.
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Blob", "Document", "HtmlAnchorElement", "Url", "Window"] }
 
 [lints]
 workspace = true

@@ -9,14 +9,15 @@
 //! `TYPE_INT_RGB`). The scripted mode's `screenshot` action uses
 //! [`take_screenshot`] with its own path.
 
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
-
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+
+use crate::platform;
 
 /// `dateFormat`'s pattern `"yyyy-MM-dd_HH.mm.ss"` for a broken-down local
 /// time.
@@ -43,31 +44,6 @@ pub struct LocalTime {
     pub minute: u32,
     /// Second.
     pub second: u32,
-}
-
-/// The local time of `millis` since the epoch (`new Date()` formatted in
-/// the default time zone). Uses `localtime_r` on Unix; elsewhere UTC.
-pub fn local_time(millis: i64) -> LocalTime {
-    let secs = millis.div_euclid(1000);
-    #[cfg(unix)]
-    {
-        let t: libc::time_t = secs as libc::time_t;
-        // SAFETY: `tm` is plain data, fully written by `localtime_r` on
-        // success; both pointers are valid for the call.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
-        if ok {
-            return LocalTime {
-                year: tm.tm_year + 1900,
-                month: (tm.tm_mon + 1) as u32,
-                day: tm.tm_mday as u32,
-                hour: tm.tm_hour as u32,
-                minute: tm.tm_min as u32,
-                second: tm.tm_sec as u32,
-            };
-        }
-    }
-    utc_time(secs)
 }
 
 /// The UTC broken-down time of `secs` since the epoch (civil-from-days).
@@ -129,10 +105,11 @@ impl PendingScreenshots {
 }
 
 /// Captures the primary window into the PNG at `path` (parent directories
-/// created), counting it in `pending` until written.
+/// created; a download in a browser, [`platform::save_file`]), counting it
+/// in `pending` until written.
 pub fn take_screenshot(commands: &mut Commands, pending: &PendingScreenshots, path: PathBuf) {
     if let Some(d) = path.parent() {
-        let _ = std::fs::create_dir_all(d);
+        let _ = platform::create_dir(d);
     }
     let counter = pending.0.clone();
     counter.fetch_add(1, Ordering::SeqCst);
@@ -143,7 +120,12 @@ pub fn take_screenshot(commands: &mut Commands, pending: &PendingScreenshots, pa
                 Ok(dynamic) => {
                     // TYPE_INT_RGB: no alpha.
                     let rgb = dynamic.to_rgb8();
-                    match rgb.save_with_format(&path, image::ImageFormat::Png) {
+                    let mut png = Cursor::new(Vec::new());
+                    let saved = rgb
+                        .write_to(&mut png, image::ImageFormat::Png)
+                        .map_err(|e| e.to_string())
+                        .and_then(|()| platform::save_file(&path, png.get_ref()));
+                    match saved {
                         Ok(()) => info!("Saved screenshot as {}", path.display()),
                         Err(e) => error!("Failed to save: {e}"),
                     }
@@ -166,10 +148,10 @@ pub fn save_screenshot(
     now_millis: i64,
 ) -> String {
     let var3 = data_dir.join("screenshots");
-    if let Err(e) = std::fs::create_dir_all(&var3) {
+    if let Err(e) = platform::create_dir(&var3) {
         return format!("Failed to save: {e}");
     }
-    let var4 = format_date(local_time(now_millis));
+    let var4 = format_date(platform::local_time(now_millis));
     let var5 = screenshot_file(&var3, &var4, |p| p.exists());
     let name = var5
         .file_name()

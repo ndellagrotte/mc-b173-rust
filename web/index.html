@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Minecraft Beta 1.7.3 (Rust)</title>
+    <link data-trunk rel="css" href="style.css" />
+    <!-- Size optimisation is Phase 6 of docs/WEB_PORT_PLAN.md. -->
+    <link data-trunk rel="rust" href="../crates/mc-app/Cargo.toml" data-bin="mc_b173" data-wasm-opt="0" />
+  </head>
+  <body>
+    <!-- The canvas fills #screen (Window::fit_canvas_to_parent). -->
+    <div id="screen"><canvas id="game"></canvas></div>
+    <!-- mc-app/src/web.rs writes these two; style.css hides them while empty. -->
+    <p id="status" role="status">Loading the game…</p>
+    <pre id="error" role="alert"></pre>
+    <noscript><p>This game needs JavaScript and WebAssembly.</p></noscript>
+  </body>
+</html>

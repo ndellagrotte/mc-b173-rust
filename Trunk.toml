@@ -1,0 +1,8 @@
+# The browser client (docs/WEB_PORT_PLAN.md): `trunk serve --release`, then
+# http://localhost:8080.
+[build]
+target = "web/index.html"
+dist = "dist/web"
+
+[watch]
+watch = ["web", "crates", "Cargo.toml"]
