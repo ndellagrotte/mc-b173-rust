@@ -15,7 +15,9 @@
     <!-- mc-app/src/web.rs writes these two; style.css hides them while empty. -->
     <p id="status" role="status">Loading the game…</p>
     <pre id="error" role="alert"></pre>
-    <!-- Shown by web.rs while no world is open. -->
+    <!-- mc-client/src/platform/web_storage.rs, when something goes wrong with the saves. -->
+    <p id="notice" role="alert"></p>
+    <!-- Shown by web.rs on the main menu. -->
     <a id="setup-link" href="?setup" hidden>Replace game files</a>
     <!-- mc-app/src/web/setup.rs. data-stage picks the parts that show (style.css). -->
     <main id="setup" hidden>
@@ -75,6 +77,11 @@
           <span>or click to choose it</span>
           <input type="file" accept=".jar" />
         </label>
+      </section>
+      <section class="worlds">
+        <button type="button" value="yes">Import the worlds</button>
+        <button type="button">Not now</button>
+        <p>You can import a zipped world later: Singleplayer, Import.</p>
       </section>
       <section class="done">
         <button type="button">Start the game</button>

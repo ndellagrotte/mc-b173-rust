@@ -714,7 +714,7 @@ pub fn draw_game_overlay(
 ) {
     let _perf = crate::perf::time(crate::perf::Phase::Gui);
     let gm = &mut *game;
-    if gm.pending.is_some() || gm.skip_render_world || gm.the_world.is_none() {
+    if gm.is_loading() || gm.skip_render_world || gm.the_world.is_none() {
         return;
     }
     if gm.game_settings.hide_gui && gm.current_screen.is_none() {
@@ -823,7 +823,7 @@ pub fn collect_gui_messages(
 // src: Minecraft.java:579-583, :670-744
 pub fn draw_debug_graph(game: NonSend<Game>, mut g: ResMut<GuiGl>) {
     let _perf = crate::perf::time(crate::perf::Phase::Gui);
-    if !game.game_settings.show_debug_info || game.pending.is_some() {
+    if !game.game_settings.show_debug_info || game.is_loading() {
         return;
     }
     let r = ScaledResolution::new(

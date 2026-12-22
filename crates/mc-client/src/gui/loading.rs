@@ -104,7 +104,7 @@ pub fn draw_loading(
 /// The loading screen while a world change is pending (module docs). Drawn
 /// on the screen layer, over anything else of the frame.
 pub fn draw_loading_screen(game: NonSend<Game>, font: Res<FontRenderer>, mut g: ResMut<GuiGl>) {
-    if game.pending.is_none() {
+    if !game.is_loading() {
         return;
     }
     let r = ScaledResolution::new(

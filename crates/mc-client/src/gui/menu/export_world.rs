@@ -7,7 +7,9 @@
 //!   expands to the home directory, the box shows the end of a long path),
 //!   Export and Cancel. Export runs [`crate::export::export_from_game`]
 //!   inside the click (a large world stalls that frame): the world is
-//!   checked, copied to `<folder>/<world folder>` and read back.
+//!   checked, copied to `<folder>/<world folder>` and read back. In a
+//!   browser ([`WORLDS_AS_ZIPS`]) there is no box: the world's files are
+//!   read first, and the copy is a zip that the browser downloads.
 //! - [`GuiExportResult`]: drawn as the import refusal dialog (after
 //!   `GuiErrorScreen`): on success "World exported" with the path (wrapped
 //!   at `/`, shortened by [`elide_path`] to the room above the button) and
@@ -35,6 +37,7 @@ use crate::gui::screen::{
 };
 use crate::gui::widgets::button::GuiButton;
 use crate::gui::widgets::textfield::GuiTextField;
+use crate::platform::{self, WORLDS_AS_ZIPS, WorldFiles};
 
 /// The result dialog's wrap width (scaled pixels), as the import's.
 pub const WRAP: i32 = 300;
@@ -53,6 +56,8 @@ pub struct GuiExportWorld {
     /// The box's text across re-inits (`None`: not set yet, the default
     /// folder is filled in by the first `initGui`).
     text: Option<String>,
+    /// An export that waits for the world's files.
+    files: Option<WorldFiles>,
 }
 
 impl GuiExportWorld {
@@ -65,16 +70,30 @@ impl GuiExportWorld {
             display_name,
             field: GuiTextField::new(0, 0, 0, 0, ""),
             text: None,
+            files: None,
         }
     }
 
-    /// Export: the shell's export, then the result dialog.
+    /// Export: makes the world's files ready.
     fn do_export(&mut self, ctx: &mut ScreenCtx) {
+        self.files = Some(platform::read_world_files(&self.world));
+        self.step_export(ctx);
+    }
+
+    /// Once the files are ready: the shell's export, then the result dialog.
+    fn step_export(&mut self, ctx: &mut ScreenCtx) {
+        let Some(ready) = self.files.as_ref().and_then(WorldFiles::poll) else {
+            return;
+        };
+        self.files = None;
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let target = resolve_path(self.field.get_text(), home.as_deref());
         let world = self.world.clone();
         let name = self.display_name.clone();
-        match export_from_game(ctx.game, &world, &target) {
+        let exported = ready
+            .map_err(ExportError::Read)
+            .and_then(|()| export_from_game(ctx.game, &world, &target));
+        match exported {
             Ok(report) => {
                 bevy::log::info!(
                     "exported saves/{world} to {} ({} files, {} chunks checked)",
@@ -109,8 +128,9 @@ impl Screen for GuiExportWorld {
         ScreenKind::Other("GuiExportWorld".into())
     }
 
-    fn update_screen(&mut self, _ctx: &mut ScreenCtx) {
+    fn update_screen(&mut self, ctx: &mut ScreenCtx) {
         self.field.update_cursor_counter();
+        self.step_export(ctx);
     }
 
     fn init_gui(&mut self, ctx: &mut ScreenCtx) {
@@ -188,6 +208,19 @@ impl Screen for GuiExportWorld {
         let f = ctx.font;
         let x = w / 2 - FIELD_WIDTH / 2;
         draw::draw_centered_string(g, f, "Export world", w / 2, h / 4 - 60 + 20, 16777215);
+        if WORLDS_AS_ZIPS {
+            let lines = [
+                format!("Export '{}'", self.display_name),
+                format!("as a download, {}.zip.", self.world),
+                "The world is checked first.".to_string(),
+            ];
+            for (i, line) in lines.iter().enumerate() {
+                let line = visible_tail(line, FIELD_WIDTH, |s| f.get_string_width(s));
+                draw::draw_string(g, f, line, x, 60 + 10 * i as i32, LABEL_COLOR);
+            }
+            default_draw_screen(&mut self.base, ctx, g, mx, my);
+            return;
+        }
         let label = format!("Export '{}' to the folder:", self.display_name);
         draw::draw_string(
             g,
@@ -329,7 +362,12 @@ pub fn success_text(name: &str, r: &ExportReport) -> (String, Vec<DialogLine>) {
     }
     lines.push(DialogLine::Gap);
     lines.push(DialogLine::Text(
-        "To play it in Beta 1.7.3, copy the folder into .minecraft/saves.".to_string(),
+        if WORLDS_AS_ZIPS {
+            "To play it in Beta 1.7.3, unzip it into .minecraft/saves."
+        } else {
+            "To play it in Beta 1.7.3, copy the folder into .minecraft/saves."
+        }
+        .to_string(),
     ));
     ("World exported".to_string(), lines)
 }

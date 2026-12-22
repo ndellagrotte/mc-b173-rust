@@ -258,6 +258,17 @@ pub struct PendingLoad {
     tail: LoadTail,
 }
 
+/// A world that opens as soon as its files are ready
+/// ([`Game::request_open_world`]).
+#[derive(Debug)]
+struct OpeningWorld {
+    files: platform::WorldFiles,
+    /// [`Game::start_world`]'s arguments.
+    dir: String,
+    level_name: String,
+    seed: i64,
+}
+
 /// What to do at start-up instead of the title screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartAction {
@@ -419,6 +430,8 @@ pub struct Game {
     pub display_active: bool,
     /// A world change waiting for its terrain.
     pub pending: Option<PendingLoad>,
+    /// A world waiting for its files, before `startWorld`.
+    opening: Option<OpeningWorld>,
     /// For the other client parts.
     pub outbox: Outbox,
     /// F2 asked for a screenshot (taken by [`take_requested_screenshot`]).
@@ -516,6 +529,7 @@ impl Game {
             input: InputQueue::default(),
             display_active: true,
             pending: None,
+            opening: None,
             outbox: Outbox::default(),
             screenshot_requested: false,
             exit_requested: false,
@@ -533,6 +547,12 @@ impl Game {
     // src: Minecraft.java:1187-1189
     pub fn is_multiplayer_world(&self) -> bool {
         self.the_world.as_ref().is_some_and(|w| w.multiplayer_world)
+    }
+
+    /// Whether the loading screen is up: a world change waits for its files
+    /// or its terrain.
+    pub fn is_loading(&self) -> bool {
+        self.opening.is_some() || self.pending.is_some()
     }
 
     /// `Minecraft.isGuiEnabled()`: `!gameSettings.hideGUI`.
@@ -896,6 +916,7 @@ impl Game {
         // statFileWriter.func_27175_b(): empty (StatFileWriter.java:187-188).
         self.sync_stats();
         info!("Stopping!");
+        self.opening = None;
         self.pending = None;
         self.change_world1(None);
         self.outbox.sounds.push(ClientSound::Close);
@@ -1532,6 +1553,60 @@ impl Game {
             entity_rand: clock::new_random_seed(),
             container_randoms: clock::new_random_seed(),
         }
+    }
+
+    /// What the world screens do to play `saves/<dir>`: a new
+    /// `PlayerControllerSP`, [`Game::start_world`], `displayGuiScreen(null)`.
+    /// The files are made ready first. Natively they always are, and all of
+    /// it happens at once; in a browser they are read from the disk while the
+    /// loading screen says so ([`Game::step_opening`]).
+    pub fn request_open_world(
+        &mut self,
+        dir: &str,
+        level_name: &str,
+        seed: i64,
+    ) -> Result<(), String> {
+        self.player_controller = Some(PlayerControllerSp::new());
+        // The last world's region files are of no use now.
+        self.save_loader.flush_cache();
+        self.loading_screen.print_text("Loading level");
+        self.loading_screen.display_loading_string("Reading files");
+        self.opening = Some(OpeningWorld {
+            files: platform::read_world_files(dir),
+            dir: dir.to_string(),
+            level_name: level_name.to_string(),
+            seed,
+        });
+        self.step_opening()
+    }
+
+    /// Starts the world that waits for its files once they are ready.
+    fn step_opening(&mut self) -> Result<(), String> {
+        let Some(o) = &self.opening else {
+            return Ok(());
+        };
+        let Some(ready) = o.files.poll() else {
+            self.loading_screen.set_loading_progress(o.files.percent());
+            return Ok(());
+        };
+        let o = self.opening.take().expect("checked");
+        ready.map_err(|e| format!("cannot read saves/{}: {e}", o.dir))?;
+        self.start_world(&o.dir, &o.level_name, o.seed)?;
+        self.display_gui_screen(None);
+        Ok(())
+    }
+
+    /// Saves the open world and the statistics (the page is being hidden or
+    /// left, and may not come back). Without a world everything is saved
+    /// already, and a write would only make the page ask before it closes.
+    fn save_before_leaving(&mut self) {
+        let Some(w) = self.the_world.as_mut() else {
+            return;
+        };
+        if let Err(e) = w.try_save_world(true) {
+            warn!("cannot save the world: {e}");
+        }
+        self.sync_stats();
     }
 
     /// `startWorld(dir, levelName, seed)`.
@@ -2213,7 +2288,6 @@ impl Game {
         match self.save_loader.get_world_info(name) {
             Some(info) => {
                 self.display_gui_screen(None);
-                self.player_controller = Some(PlayerControllerSp::new());
                 // getSaveName: the list row's display name, which
                 // getSaveList made the directory name when the level name is
                 // empty (GuiSelectWorld.java:49-57, SaveConverterMcRegion.java:39-42).
@@ -2222,8 +2296,7 @@ impl Game {
                 } else {
                     info.level_name.clone()
                 };
-                self.start_world(name, &display, 0)?;
-                self.display_gui_screen(None);
+                self.request_open_world(name, &display, 0)?;
             }
             None => {
                 self.display_gui_screen(None);
@@ -2240,9 +2313,7 @@ impl Game {
                         Err(_) => var2 = crate::jfmt::string_hash_code(var4) as i64,
                     }
                 }
-                self.player_controller = Some(PlayerControllerSp::new());
-                self.start_world(name, name, var2)?;
-                self.display_gui_screen(None);
+                self.request_open_world(name, name, var2)?;
             }
         }
         Ok(())
@@ -2378,7 +2449,7 @@ fn run_tick(bw: &mut bevy::ecs::world::World) {
     }
     let world_present = {
         let mut g = bw.non_send_mut::<Game>();
-        if g.pending.is_some() || !g.running {
+        if g.is_loading() || !g.running {
             return;
         }
         g.process_input();
@@ -2437,7 +2508,7 @@ pub fn game_frame(bw: &mut bevy::ecs::world::World) {
         flush_outbox(bw);
         // The files queued by the last save reach the disk before the
         // process ends (`storage` module docs).
-        if let Err(e) = crate::storage::flush_writes() {
+        if let Err(e) = platform::flush_writes() {
             error!("{e}");
         }
         bw.write_message(AppExit::Success);
@@ -2445,15 +2516,19 @@ pub fn game_frame(bw: &mut bevy::ecs::world::World) {
     }
     let (loading, effects) = {
         let mut g = bw.non_send_mut::<Game>();
+        if let Err(e) = g.step_opening() {
+            error!("{e}");
+            g.last_error = Some(e);
+        }
         if g.pending.is_some() {
             // The loading screen's frames: no timer, no ticks (vanilla's
             // loop is blocked in func_6255_d).
             g.step_pending(25);
         }
-        (
-            g.pending.is_some(),
-            std::mem::take(&mut g.resume_update_effects),
-        )
+        if !g.is_loading() && platform::take_leaving() {
+            g.save_before_leaving();
+        }
+        (g.is_loading(), std::mem::take(&mut g.resume_update_effects))
     };
     if effects {
         // The end of a portal tick resumed by Game::finish_load:
@@ -2485,14 +2560,14 @@ pub fn game_frame(bw: &mut bevy::ecs::world::World) {
         }
         run_tick(bw);
         let g = bw.non_send::<Game>();
-        if g.pending.is_some() || !g.running {
+        if g.is_loading() || !g.running {
             break;
         }
     }
     let var24 = clock::nano_time() - var23;
     bw.resource_scope::<CameraState, _>(|bw, mut cs| {
         let mut g = bw.non_send_mut::<Game>();
-        if g.pending.is_none() && g.running {
+        if !g.is_loading() && g.running {
             g.frame_tail(var24, &mut cs);
         }
     });
@@ -2585,7 +2660,7 @@ pub fn sync_app_state(
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    let want = if game.pending.is_some() {
+    let want = if game.is_loading() {
         AppState::Loading
     } else if game.the_world.is_none() {
         AppState::Title

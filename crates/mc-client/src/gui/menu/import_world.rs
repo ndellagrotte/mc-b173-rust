@@ -15,6 +15,9 @@
 //! path too long for it ([`visible_tail`]; `GuiTextField` draws past its
 //! edge). Escape returns to the select-world screen (a vanilla screen's
 //! Escape closes every menu).
+//!
+//! In a browser ([`WORLDS_AS_ZIPS`]) there is no box: the button opens the
+//! file dialog, and the world comes in a zip ([`crate::world_zip`]).
 
 use std::path::PathBuf;
 
@@ -31,9 +34,18 @@ use crate::gui::screen::{
 };
 use crate::gui::widgets::button::GuiButton;
 use crate::gui::widgets::textfield::GuiTextField;
+use crate::platform::{self, ImportState, WORLDS_AS_ZIPS, WorldImport};
 
 /// The box's width.
 pub const FIELD_WIDTH: i32 = 300;
+
+/// What the screen says in a browser.
+const ZIP_LINES: [&str; 4] = [
+    "Zip the folder of a Beta 1.7.3 save and choose it",
+    "here. The zip never leaves this browser.",
+    "The world is imported if every block and item in it",
+    "exists in Beta 1.7.3.",
+];
 
 /// The end of `text` that fits in `width` pixels (`width(s)` measures).
 pub fn visible_tail(text: &str, width: i32, w: impl Fn(&str) -> i32) -> &str {
@@ -69,6 +81,8 @@ pub struct GuiImportWorld {
     pub field: GuiTextField,
     /// The box's text across re-inits (back from the refusal dialog).
     text: String,
+    /// The import that is under way.
+    import: Option<WorldImport>,
     /// The import ran (a second Import does nothing).
     imported: bool,
 }
@@ -81,20 +95,40 @@ impl GuiImportWorld {
             parent,
             field: GuiTextField::new(0, 0, 0, 0, ""),
             text: String::new(),
+            import: None,
             imported: false,
         }
     }
 
-    /// Import: the shell's import, then the world (as `selectWorld`), or
-    /// the refusal dialog.
+    /// Whether the Import button can be used.
+    fn can_import(&self) -> bool {
+        WORLDS_AS_ZIPS || !java_trim(&self.text).is_empty()
+    }
+
+    /// Import: starts the shell's import.
     fn do_import(&mut self, ctx: &mut ScreenCtx) {
         if self.imported {
             return;
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let src = resolve_path(self.field.get_text(), home.as_deref());
-        let data_dir = ctx.game.paths.data_dir.clone();
-        match crate::import::import_world(&data_dir, &src) {
+        self.import = Some(platform::import_world(&ctx.game.paths.data_dir, &src));
+        self.step_import(ctx);
+    }
+
+    /// Once the import is over: the world (as `selectWorld`), or the refusal
+    /// dialog.
+    fn step_import(&mut self, ctx: &mut ScreenCtx) {
+        let (src, result) = match self.import.as_mut().map(WorldImport::poll) {
+            None | Some(ImportState::Waiting) => return,
+            Some(ImportState::Cancelled) => {
+                self.import = None;
+                return;
+            }
+            Some(ImportState::Done { src, result }) => (src, result),
+        };
+        self.import = None;
+        match result {
             Ok(name) => {
                 self.imported = true;
                 bevy::log::info!("imported {} as saves/{name}", src.display());
@@ -128,23 +162,30 @@ impl Screen for GuiImportWorld {
         ScreenKind::Other("GuiImportWorld".into())
     }
 
-    fn update_screen(&mut self, _ctx: &mut ScreenCtx) {
+    fn update_screen(&mut self, ctx: &mut ScreenCtx) {
         self.field.update_cursor_counter();
+        self.step_import(ctx);
     }
 
     fn init_gui(&mut self, ctx: &mut ScreenCtx) {
         ctx.enable_repeat_events(true);
         let (w, h) = (self.base.width, self.base.height);
+        let can_import = self.can_import();
         let c = &mut self.base.control_list;
         c.clear();
-        c.push(GuiButton::new(0, w / 2 - 100, h / 4 + 96 + 12, "Import"));
+        let label = if WORLDS_AS_ZIPS {
+            "Choose a zip..."
+        } else {
+            "Import"
+        };
+        c.push(GuiButton::new(0, w / 2 - 100, h / 4 + 96 + 12, label));
         c.push(GuiButton::new(
             1,
             w / 2 - 100,
             h / 4 + 120 + 12,
             ctx.lang.translate_key("gui.cancel"),
         ));
-        c[0].enabled = !java_trim(&self.text).is_empty();
+        c[0].enabled = can_import;
         self.field = GuiTextField::new(
             w / 2 - FIELD_WIDTH / 2,
             60,
@@ -185,7 +226,7 @@ impl Screen for GuiImportWorld {
             let _ = self.field.textbox_key_typed(allowed, || None, ch, key);
         }
         self.text = self.field.get_text().to_string();
-        self.base.control_list[0].enabled = !java_trim(&self.text).is_empty();
+        self.base.control_list[0].enabled = self.can_import();
         if ch == '\r' {
             self.action_performed(ctx, 0);
         } else if key == crate::keys::KEY_ESCAPE {
@@ -204,6 +245,13 @@ impl Screen for GuiImportWorld {
         let f = ctx.font;
         let x = w / 2 - FIELD_WIDTH / 2;
         draw::draw_centered_string(g, f, "Import world", w / 2, h / 4 - 60 + 20, 16777215);
+        if WORLDS_AS_ZIPS {
+            for (i, line) in ZIP_LINES.iter().enumerate() {
+                draw::draw_string(g, f, line, x, 60 + 10 * i as i32, LABEL_COLOR);
+            }
+            default_draw_screen(&mut self.base, ctx, g, mx, my);
+            return;
+        }
         draw::draw_string(g, f, "Folder of a Beta 1.7.3 save:", x, 47, LABEL_COLOR);
         // GuiTextField.drawTextBox's look (GuiTextField.java:84-94), with
         // the text's end kept inside the box.

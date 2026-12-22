@@ -429,7 +429,7 @@ pub fn capture_frames(
         "millis": crate::clock::current_time_millis(),
         "state": format!("{:?}", state.get()),
         "ticks_ran": game.ticks_ran,
-        "loading": game.pending.is_some(),
+        "loading": game.is_loading(),
         "title": l.currently_displayed_text,
         "message": l.field_1004_a,
         "progress": l.progress,

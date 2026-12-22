@@ -44,10 +44,11 @@ for (const input of setup.querySelectorAll("input[type=file]")) {
   });
 }
 for (const button of setup.querySelectorAll("button")) {
-  button.addEventListener("click", () => give(null));
+  button.addEventListener("click", () => give(button.value || null));
 }
 
-// Shows a stage of the page and waits for a file, or null for its button.
+// Shows a stage of the page and waits for a file, or for a button: its value,
+// or null if it has none.
 export function ask(stage, text) {
   show(stage, text);
   return new Promise((resolve) => (answer = resolve));

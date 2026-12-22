@@ -31,8 +31,25 @@ body {
 
 /* Both are over the canvas: gone when there is nothing to say. */
 #status:empty,
-#error:empty {
+#error:empty,
+#notice:empty {
   display: none;
+}
+
+/* Over the game, which goes on under it. */
+#notice {
+  position: fixed;
+  top: 0.5rem;
+  left: 50%;
+  translate: -50%;
+  box-sizing: border-box;
+  width: min(40rem, 100% - 1rem);
+  margin: 0;
+  padding: 0.75rem 1rem;
+  background: #2c2c2c;
+  border-left: 4px solid #f66;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
 #error {
@@ -76,6 +93,7 @@ a {
 #setup[data-stage="files"] .files,
 #setup[data-stage="replace"] .replace,
 #setup[data-stage="jar"] .jar,
+#setup[data-stage="worlds"] .worlds,
 #setup[data-stage="done"] .done {
   display: block;
 }
@@ -85,6 +103,7 @@ a {
   background: #2c2c2c;
   border-left: 4px solid #fc6;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 #setup-message:empty {

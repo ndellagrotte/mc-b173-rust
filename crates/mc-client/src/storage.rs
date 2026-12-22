@@ -29,8 +29,8 @@
 //! (RegionFile.java:165-245). The game's storage
 //! ([`FsStorage::with_write_behind`]) therefore:
 //!
-//! - **queues** `write`, `rename` and `delete` in call order and returns;
-//!   a background thread (`mc-storage-writer`) executes them in that
+//! - **queues** `write`, `rename` and `delete` in call order
+//!   ([`crate::write_queue`]) and returns; a background thread (`mc-storage-writer`) executes them in that
 //!   order, so the game thread never waits for the disk. A write of a file
 //!   already queued, with nothing touching that file in between, replaces
 //!   the queued bytes: an autosave reaches the disk once per region file;
@@ -82,6 +82,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use mc_sim::save::{Clock, Storage, StorageError};
+
+use crate::write_queue::{Op, Pushed, Resolved, WriteQueue};
 
 /// Prefix of the temporary files of an atomic write.
 const TMP_PREFIX: &str = ".mc_tmp-";
@@ -192,49 +194,26 @@ pub fn is_region_file(path: &str) -> bool {
 
 // ---- the write-behind queue ------------------------------------------------
 
-/// A mutating storage operation waiting for the writer thread.
-#[derive(Clone, Debug)]
-enum Op {
-    /// `write`: the bytes, shared with readers while queued (with the
-    /// storage root, which files an error).
-    Write {
-        root: PathBuf,
-        path: PathBuf,
-        bytes: Arc<Vec<u8>>,
-    },
-    /// `rename` (with the storage root, for pruning emptied directories).
-    Rename {
-        root: PathBuf,
-        from: PathBuf,
-        to: PathBuf,
-    },
-    /// `delete` (with the storage root).
-    Delete { root: PathBuf, path: PathBuf },
+/// A file on the disk, with the storage root it is under (which files its
+/// errors and ends the pruning of emptied directories).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DiskPath {
+    root: PathBuf,
+    path: PathBuf,
 }
 
-impl Op {
-    fn root(&self) -> &Path {
-        match self {
-            Op::Write { root, .. } | Op::Rename { root, .. } | Op::Delete { root, .. } => root,
-        }
-    }
-
-    fn touches(&self, p: &Path) -> bool {
-        match self {
-            Op::Write { path, .. } | Op::Delete { path, .. } => path == p,
-            Op::Rename { from, to, .. } => from == p || to == p,
-        }
+/// The storage root of an operation.
+fn op_root(op: &Op<DiskPath>) -> &Path {
+    match op {
+        Op::Write { path, .. } | Op::Delete { path } | Op::Rename { from: path, .. } => &path.root,
     }
 }
 
 /// The queue's state.
 #[derive(Default)]
 struct QueueState {
-    /// The operations in call order; the front one is being executed while
-    /// `in_flight`.
-    ops: std::collections::VecDeque<Op>,
-    /// The writer thread is executing `ops[0]`.
-    in_flight: bool,
+    /// The operations; the writer thread executes the front one.
+    ops: WriteQueue<DiskPath>,
     /// The writer thread exists.
     started: bool,
     /// The writer thread could not be started: operations run at once on
@@ -246,54 +225,28 @@ struct QueueState {
 }
 
 /// The process-wide queue (module docs).
-struct WriteQueue {
+struct SharedQueue {
     state: Mutex<QueueState>,
     changed: Condvar,
 }
 
-fn queue() -> &'static WriteQueue {
-    static Q: OnceLock<WriteQueue> = OnceLock::new();
-    Q.get_or_init(|| WriteQueue {
+fn queue() -> &'static SharedQueue {
+    static Q: OnceLock<SharedQueue> = OnceLock::new();
+    Q.get_or_init(|| SharedQueue {
         state: Mutex::new(QueueState::default()),
         changed: Condvar::new(),
     })
 }
 
-fn lock(q: &WriteQueue) -> MutexGuard<'_, QueueState> {
+fn lock(q: &SharedQueue) -> MutexGuard<'_, QueueState> {
     q.state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What the queued operations make of `p`: `None` when none touches it
-/// (the disk is current for it), `Some(None)` when it ends deleted or
-/// renamed away, `Some(Some(bytes))` when it ends written. `Err(())` when
-/// the answer is a file a queued rename has not moved yet (the caller
-/// waits for the queue and reads the disk).
-type Resolved = Result<Option<Option<Arc<Vec<u8>>>>, ()>;
-
-fn resolve(ops: &std::collections::VecDeque<Op>, p: &Path, upto: usize) -> Resolved {
-    for i in (0..upto).rev() {
-        match &ops[i] {
-            Op::Write { path, bytes, .. } if path == p => return Ok(Some(Some(bytes.clone()))),
-            Op::Delete { path, .. } if path == p => return Ok(Some(None)),
-            Op::Rename { from, .. } if from == p => return Ok(Some(None)),
-            Op::Rename { from, to, .. } if to == p => {
-                return match resolve(ops, from, i)? {
-                    Some(v) => Ok(Some(v)),
-                    None => Err(()),
-                };
-            }
-            _ => {}
-        }
-    }
-    Ok(None)
-}
-
-/// Queues an operation (coalescing a write with an earlier queued write of
-/// the same file that nothing in between touches) and starts the writer
-/// thread if needed. An earlier failure of the writer does not stop it
+/// Queues an operation ([`WriteQueue::push`]) and starts the writer thread if
+/// needed. An earlier failure of the writer does not stop it
 /// (module docs, "Errors"); a failure to start the writer runs the
 /// operation at once instead ("Threads").
-fn enqueue(op: Op) -> Result<(), StorageError> {
+fn enqueue(op: Op<DiskPath>) -> Result<(), StorageError> {
     let q = queue();
     let mut st = lock(q);
     let spawn = || {
@@ -315,58 +268,32 @@ fn enqueue(op: Op) -> Result<(), StorageError> {
 /// `Some(op)` when the caller must execute `op` itself (no writer).
 fn queue_op(
     st: &mut QueueState,
-    op: Op,
+    op: Op<DiskPath>,
     spawn: impl FnOnce() -> std::io::Result<()>,
-) -> Option<Op> {
+) -> Option<Op<DiskPath>> {
+    if !st.started && !st.sync_fallback {
+        match spawn() {
+            Ok(()) => st.started = true,
+            Err(e) => {
+                log::warn!(
+                    "storage: cannot start the storage writer ({e}); writing on the game thread"
+                );
+                st.sync_fallback = true;
+            }
+        }
+    }
     if st.sync_fallback {
         return Some(op);
     }
-    let mut coalesced = false;
-    if let Op::Write { path, bytes, .. } = &op {
-        if is_region_file(&path.to_string_lossy()) {
-            REGION_QUEUED.fetch_add(1, Ordering::Relaxed);
-        }
-        let first = usize::from(st.in_flight);
-        let n = st.ops.len();
-        for i in (first..n).rev() {
-            if !st.ops[i].touches(path) {
-                continue;
-            }
-            if let Op::Write {
-                path: qp,
-                bytes: qb,
-                ..
-            } = &mut st.ops[i]
-                && qp == path
-            {
-                *qb = bytes.clone();
-                REGION_COALESCED.fetch_add(1, Ordering::Relaxed);
-                coalesced = true;
-            }
-            break;
-        }
+    let region =
+        matches!(&op, Op::Write { path, .. } if is_region_file(&path.path.to_string_lossy()));
+    if region {
+        REGION_QUEUED.fetch_add(1, Ordering::Relaxed);
     }
-    if st.started {
-        if !coalesced {
-            st.ops.push_back(op);
-        }
-        return None;
+    if st.ops.push(op) == Pushed::Coalesced && region {
+        REGION_COALESCED.fetch_add(1, Ordering::Relaxed);
     }
-    // Not started: the queue is empty (nothing was coalesced).
-    match spawn() {
-        Ok(()) => {
-            st.started = true;
-            st.ops.push_back(op);
-            None
-        }
-        Err(e) => {
-            log::warn!(
-                "storage: cannot start the storage writer ({e}); writing on the game thread"
-            );
-            st.sync_fallback = true;
-            Some(op)
-        }
-    }
+    None
 }
 
 /// Waits until every queued operation is done; returns (and clears) the
@@ -382,7 +309,7 @@ pub fn flush_writes() -> Result<(), StorageError> {
 
 /// Waits until every queued operation is done, leaving the writer's errors
 /// for [`flush_writes`] (module docs, "Errors"). The world export calls it
-/// before reading the world folder with `std::fs` (`export::export_from_game`).
+/// before reading the world folder with `std::fs` (`platform::export_world`).
 pub fn wait_writes() {
     drop(wait_idle());
 }
@@ -417,20 +344,18 @@ fn writer_loop() {
             while st.ops.is_empty() {
                 st = q.changed.wait(st).unwrap_or_else(|e| e.into_inner());
             }
-            st.in_flight = true;
-            st.ops[0].clone()
+            st.ops.start(0)
         };
         let t0 = crate::clock::nano_time();
         let r = execute(&op);
         let dt = (crate::clock::nano_time() - t0).max(0) as u64;
         WRITER_NANOS.fetch_add(dt, Ordering::Relaxed);
         let mut st = lock(q);
-        st.ops.pop_front();
-        st.in_flight = false;
+        st.ops.finish();
         if let Err(e) = r {
             log::error!("storage: {e}");
             st.errors
-                .entry(op.root().to_path_buf())
+                .entry(op_root(&op).to_path_buf())
                 .or_insert_with(|| e.to_string());
         }
         q.changed.notify_all();
@@ -438,9 +363,10 @@ fn writer_loop() {
 }
 
 /// One operation on the disk (the synchronous paths).
-fn execute(op: &Op) -> Result<(), StorageError> {
+fn execute(op: &Op<DiskPath>) -> Result<(), StorageError> {
     match op {
-        Op::Write { path, bytes, .. } => {
+        Op::Write { path, bytes } => {
+            let path = &path.path;
             if is_region_file(&path.to_string_lossy()) {
                 write_region(path, bytes)
             } else {
@@ -450,8 +376,8 @@ fn execute(op: &Op) -> Result<(), StorageError> {
                 r
             }
         }
-        Op::Rename { root, from, to } => rename_now(root, from, to),
-        Op::Delete { root, path } => delete_now(root, path),
+        Op::Rename { from, to } => rename_now(&from.root, &from.path, &to.path),
+        Op::Delete { path } => delete_now(&path.root, &path.path),
     }
 }
 
@@ -760,25 +686,28 @@ impl FsStorage {
         Ok(p)
     }
 
-    /// What the queue makes of `p` (see [`resolve`]); waits for the queue
-    /// when only the disk can tell.
-    fn queued_state(&self, p: &Path) -> Result<Option<Option<Arc<Vec<u8>>>>, StorageError> {
-        let r = {
-            let st = lock(queue());
-            let n = st.ops.len();
-            resolve(&st.ops, p, n)
-        };
-        match r {
-            Ok(v) => Ok(v),
-            Err(()) => {
-                drop(wait_idle());
-                Ok(None)
-            }
+    /// `path` for the queue.
+    fn disk_path(&self, path: PathBuf) -> DiskPath {
+        DiskPath {
+            root: self.root.clone(),
+            path,
         }
+    }
+
+    /// What the queue makes of `p`; waits for the queue when only the disk
+    /// can tell.
+    fn queued_state(&self, p: &Path) -> Resolved {
+        let r = lock(queue()).ops.resolve(&self.disk_path(p.to_path_buf()));
+        if matches!(r, Resolved::OnDiskElsewhere) {
+            drop(wait_idle());
+            return Resolved::Untouched;
+        }
+        r
     }
 }
 
-fn check(path: &str) -> Result<(), StorageError> {
+/// Whether `path` is a proper storage path (module docs).
+pub(crate) fn check(path: &str) -> Result<(), StorageError> {
     if path.is_empty()
         || path.starts_with('/')
         || path.contains('\\')
@@ -800,8 +729,10 @@ impl Storage for FsStorage {
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, StorageError> {
         let p = self.fs_path(path)?;
         if self.write_behind {
-            if let Some(v) = self.queued_state(&p)? {
-                return Ok(v.map(|b| b.as_ref().clone()));
+            match self.queued_state(&p) {
+                Resolved::Bytes(b) => return Ok(Some(b.as_ref().clone())),
+                Resolved::Gone => return Ok(None),
+                Resolved::Untouched | Resolved::OnDiskElsewhere => {}
             }
         } else {
             drop(wait_idle());
@@ -813,8 +744,7 @@ impl Storage for FsStorage {
         let p = self.fs_path(path)?;
         if self.write_behind {
             return enqueue(Op::Write {
-                root: self.root.clone(),
-                path: p,
+                path: self.disk_path(p),
                 bytes: Arc::new(bytes.to_vec()),
             });
         }
@@ -864,17 +794,17 @@ impl Storage for FsStorage {
         let t = self.fs_path(to)?;
         if self.write_behind {
             // `NotFound` is decided now, on the state the queue leads to.
-            let exists = match self.queued_state(&f)? {
-                Some(v) => v.is_some(),
-                None => f.exists(),
+            let exists = match self.queued_state(&f) {
+                Resolved::Bytes(_) => true,
+                Resolved::Gone => false,
+                Resolved::Untouched | Resolved::OnDiskElsewhere => f.exists(),
             };
             if !exists {
                 return Err(StorageError::NotFound(from.to_string()));
             }
             return enqueue(Op::Rename {
-                root: self.root.clone(),
-                from: f,
-                to: t,
+                from: self.disk_path(f),
+                to: self.disk_path(t),
             });
         }
         drop(wait_idle());
@@ -888,8 +818,7 @@ impl Storage for FsStorage {
         let p = self.fs_path(path)?;
         if self.write_behind {
             return enqueue(Op::Delete {
-                root: self.root.clone(),
-                path: p,
+                path: self.disk_path(p),
             });
         }
         drop(wait_idle());
@@ -1201,8 +1130,10 @@ pub(crate) mod tests {
     #[test]
     fn a_writer_that_cannot_start_runs_operations_at_once() {
         let op = |n: &str| Op::Write {
-            root: PathBuf::from("/r"),
-            path: PathBuf::from(format!("/r/{n}")),
+            path: DiskPath {
+                root: PathBuf::from("/r"),
+                path: PathBuf::from(format!("/r/{n}")),
+            },
             bytes: Arc::new(vec![1]),
         };
         // The spawn fails: the operation comes back to run at once, the
@@ -1211,7 +1142,7 @@ pub(crate) mod tests {
         let back = queue_op(&mut st, op("a"), || {
             Err(std::io::Error::other("no threads"))
         });
-        assert!(matches!(back, Some(Op::Write { ref path, .. }) if path == Path::new("/r/a")));
+        assert!(matches!(back, Some(Op::Write { ref path, .. }) if path.path == Path::new("/r/a")));
         assert!(!st.started && st.sync_fallback && st.ops.is_empty());
         let back = queue_op(&mut st, op("b"), || panic!("no second spawn"));
         assert!(back.is_some() && st.ops.is_empty());

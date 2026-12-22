@@ -495,8 +495,7 @@ pub fn draw_current_screen(
         });
     }
     ctx.sync();
-    if ctx.game.pending.is_some() || ctx.game.skip_render_world || ctx.game.current_screen.is_none()
-    {
+    if ctx.game.is_loading() || ctx.game.skip_render_world || ctx.game.current_screen.is_none() {
         return;
     }
     let (dw, dh) = (ctx.game.display_width, ctx.game.display_height);

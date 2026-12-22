@@ -69,7 +69,7 @@ use mc_sim::world::{World, WorldEnvironment};
 use serde_json::{Value, json};
 
 use crate::game::Game;
-use crate::paths::SAVES_DIR;
+use crate::platform;
 
 /// The default target folder's name in the data directory
 /// (`<data-dir>/exports`).
@@ -743,8 +743,10 @@ fn absolute_existing_prefix(p: &Path) -> std::io::Result<PathBuf> {
 /// The export as the game runs it: the open world is saved first when it is
 /// the one exported (`World.saveWorld(true, null)`, World.java:278-291), the
 /// region-file cache is flushed (`SaveConverterMcRegion.flushCache`,
-/// SaveConverterMcRegion.java:49-51), then [`export_world`] from the data
-/// directory's `saves/`.
+/// SaveConverterMcRegion.java:49-51), then the target's export: here
+/// [`export_world`] from the data directory's `saves/`, in a browser a zip
+/// ([`crate::world_zip`]). The world's files must have been made ready
+/// ([`platform::read_world_files`]).
 pub fn export_from_game(
     game: &mut Game,
     name: &str,
@@ -757,11 +759,7 @@ pub fn export_from_game(
             .map_err(|e| ExportError::Save(e.to_string()))?;
     }
     game.save_loader.flush_cache();
-    // The game's storage writes behind (WP-4.3, `storage` module docs); the
-    // export reads the folder with `std::fs`, so the queued writes of this
-    // save (or of a world closed just before) must be on disk first.
-    crate::storage::wait_writes();
-    export_world(&game.paths.data_dir.join(SAVES_DIR), name, target)
+    platform::export_world(&game.store, &game.paths.data_dir, name, target)
 }
 
 #[cfg(test)]

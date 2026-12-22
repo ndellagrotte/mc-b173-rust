@@ -8,7 +8,6 @@
 //!
 //! [`GuiImportWorld`]: super::import_world::GuiImportWorld
 
-use mc_sim::player_controller::PlayerControllerSp;
 use mc_sim::save::{SaveFormat, SaveFormatComparator};
 
 use super::create_world::GuiCreateWorld;
@@ -201,7 +200,8 @@ pub fn get_save_name(ctx: &ScreenCtx, list: &[SaveFormatComparator], var1: i32) 
 }
 
 /// `selectWorld(i)`: closes the screen, then (once) a new
-/// `PlayerControllerSP` and `startWorld(folder, name, 0)`.
+/// `PlayerControllerSP` and `startWorld(folder, name, 0)`
+/// ([`crate::game::Game::request_open_world`]).
 // src: GuiSelectWorld.java:100-113
 pub fn select_world(
     ctx: &mut ScreenCtx,
@@ -212,14 +212,13 @@ pub fn select_world(
     ctx.display_gui_screen(None);
     if !*selected {
         *selected = true;
-        ctx.game.player_controller = Some(PlayerControllerSp::new());
         let var2 = get_save_file_name(list, var1).unwrap_or_else(|| format!("World{var1}"));
         let name = get_save_name(ctx, list, var1).unwrap_or_default();
-        if let Err(e) = ctx.game.start_world(&var2, &name, 0) {
+        if let Err(e) = ctx.game.request_open_world(&var2, &name, 0) {
             bevy::log::error!("{e}");
             ctx.game.last_error = Some(e);
         }
-        ctx.display_gui_screen(None);
+        ctx.sync();
     }
 }
 

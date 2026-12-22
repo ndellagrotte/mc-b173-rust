@@ -1,19 +1,117 @@
 //! The browser half of [`crate::platform`].
 
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use bevy::winit::{UpdateMode, WinitSettings};
-use mc_sim::save::{MemoryStorage, Storage};
-use wasm_bindgen::{JsCast, JsValue};
+use mc_sim::save::{SharedSaveStore, Storage, StorageError};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::File;
 
+use super::web_storage::storage;
+pub use super::web_storage::{WorldFiles, read_world_files, take_leaving};
+use super::{ImportState, opfs};
+use crate::cached_storage::world_dir;
+use crate::export::{ExportError, ExportReport};
+use crate::gui::menu::create_world::sanitize_folder_name;
+use crate::import::{ImportError, import_files};
 use crate::screenshot::LocalTime;
+use crate::world_zip::{export_world_zip, read_world_zip};
 
-/// The game's storage: memory only, so nothing outlives the page
-/// (docs/WEB_PORT_PLAN.md Phase 3 puts it on the browser's private file
-/// system).
+#[wasm_bindgen(module = "/src/platform/page.js")]
+extern "C" {
+    async fn pick_file(accept: &str) -> JsValue;
+    fn limit_frames(rate: u32);
+}
+
+/// The game's storage: the browser's private file system. The page has
+/// started it ([`super::web_storage::start_storage`]).
 pub fn open_storage(_data_dir: &Path) -> Result<Box<dyn Storage>, String> {
-    Ok(Box::new(MemoryStorage::default()))
+    Ok(Box::new(storage().ok_or("the storage has not started")?))
+}
+
+/// Nothing to wait for: the page goes on writing by itself, and says so if
+/// it cannot.
+pub fn flush_writes() -> Result<(), StorageError> {
+    Ok(())
+}
+
+/// Whether worlds come and go as zips, by the browser's file dialog and
+/// downloads, instead of folders the player names.
+pub const WORLDS_AS_ZIPS: bool = true;
+
+/// The largest zip read: it is held in memory.
+pub const MAX_ZIP: f64 = (1u32 << 30) as f64;
+
+/// An import that was started ([`import_world`]).
+#[derive(Debug)]
+pub struct WorldImport(Arc<Mutex<Option<ImportState>>>);
+
+impl WorldImport {
+    /// How it stands. `Done` and `Cancelled` come once.
+    pub fn poll(&mut self) -> ImportState {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.take().unwrap_or(ImportState::Waiting)
+    }
+}
+
+/// Lets the player choose a zipped world and imports it (`src` is not used).
+pub fn import_world(_data_dir: &Path, _src: &Path) -> WorldImport {
+    let state = Arc::new(Mutex::new(None));
+    let import = WorldImport(state.clone());
+    spawn_local(async move {
+        let new = match pick_file(".zip,application/zip").await.dyn_into::<File>() {
+            Ok(zip) => ImportState::Done {
+                src: PathBuf::from(zip.name()),
+                result: import_zip(&zip).await,
+            },
+            Err(_) => ImportState::Cancelled,
+        };
+        *state.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
+    });
+    import
+}
+
+async fn import_zip(zip: &File) -> Result<String, ImportError> {
+    if zip.size() > MAX_ZIP {
+        return Err(ImportError::Read("the zip is larger than 1 GB".into()));
+    }
+    let bytes = opfs::read_file(zip)
+        .await
+        .map_err(|e| ImportError::Read(js_message(e)))?;
+    let (name, files) =
+        read_world_zip(&zip.name(), bytes).map_err(|e| ImportError::Read(e.to_string()))?;
+    import_world_files(&name, files)
+}
+
+/// Imports a world folder out of a zip.
+pub fn import_world_files(
+    name: &str,
+    files: Vec<(String, Vec<u8>)>,
+) -> Result<String, ImportError> {
+    let storage = open_storage(Path::new("")).map_err(ImportError::Write)?;
+    import_files(storage, &sanitize_folder_name(name), files)
+}
+
+/// Deletes the world folder `name`.
+pub fn delete_world(name: &str) {
+    if let Some(s) = storage() {
+        s.delete_dir(&world_dir(name));
+    }
+}
+
+/// Exports the world folder `name` as a zip the browser downloads (`target`
+/// is not used). Its files have been read ([`read_world_files`]).
+pub fn export_world(
+    store: &SharedSaveStore,
+    _data_dir: &Path,
+    name: &str,
+    _target: &Path,
+) -> Result<ExportReport, ExportError> {
+    let (report, zip) = export_world_zip(store.borrow_mut().storage.as_mut(), name)?;
+    save_file(&report.path, &zip).map_err(ExportError::Write)?;
+    Ok(report)
 }
 
 /// Nothing to make: [`save_file`] downloads.
@@ -32,6 +130,12 @@ pub fn save_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// A JavaScript exception's text.
 pub fn js_message(e: JsValue) -> String {
+    let full = e
+        .dyn_ref::<web_sys::DomException>()
+        .is_some_and(|e| e.name() == "QuotaExceededError");
+    if full {
+        return "the storage this browser has for the page is full".into();
+    }
     match e.dyn_ref::<js_sys::Error>() {
         Some(e) => String::from(e.message()),
         None => format!("{e:?}"),
@@ -68,22 +172,18 @@ pub fn local_time(millis: i64) -> LocalTime {
 }
 
 /// The frame-rate limit ([`crate::terrain::power_saver_sleep`]). A page
-/// cannot sleep, so while `limited` the event loop skips display frames
-/// instead: it updates every 1/40 s on a timer, whatever the input, and
-/// otherwise once per display frame. `sleep_ms`, the native sleep, is not
-/// used (so neither is its 10 ms menu quirk).
+/// cannot sleep, so while `limited` it leaves out animation frames instead, to
+/// have 40 a second. `sleep_ms`, the native sleep, is not used (so neither is
+/// its 10 ms menu quirk).
+///
+/// The event loop itself always runs once per animation frame, also without
+/// the focus: a timer would leave no frame to save in when the page goes
+/// (`page.js`).
 pub fn limit_frame_rate(settings: &mut WinitSettings, limited: bool, _sleep_ms: Option<i64>) {
-    let mode = if limited {
-        UpdateMode::Reactive {
-            wait: Duration::from_millis(1000 / 40),
-            react_to_device_events: false,
-            react_to_user_events: false,
-            react_to_window_events: false,
-        }
-    } else {
-        UpdateMode::Continuous
-    };
-    if settings.focused_mode != mode {
-        settings.focused_mode = mode;
+    limit_frames(if limited { 40 } else { 0 });
+    let always = UpdateMode::Continuous;
+    if settings.focused_mode != always || settings.unfocused_mode != always {
+        settings.focused_mode = always;
+        settings.unfocused_mode = always;
     }
 }

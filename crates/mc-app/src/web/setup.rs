@@ -10,9 +10,11 @@
 //!   of an interrupted setup do not count.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use mc_client::instance_zip::{InstanceFiles, read_instance_zip};
-use mc_client::platform::{js_message, opfs};
+use mc_client::platform::web_storage::{flush_storage, start_storage};
+use mc_client::platform::{MAX_ZIP, delete_world, import_world_files, js_message, opfs};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -31,9 +33,6 @@ const MARKER: &str = "game/version";
 const VERSION: &[u8] = b"1";
 const JAR: &str = "game/client.jar";
 const RESOURCES: &str = "game/resources";
-
-/// The largest zip read: it is held in memory.
-const MAX_ZIP: f64 = (1u32 << 30) as f64;
 
 #[wasm_bindgen(module = "/src/web/setup.js")]
 extern "C" {
@@ -72,7 +71,7 @@ pub async fn run(mut jar: Option<Vec<u8>>) {
     let mut problem = String::new();
     loop {
         // A file, or the "without sound" button.
-        let files = match ask(stage, &problem).await.dyn_into::<web_sys::File>() {
+        let mut files = match ask(stage, &problem).await.dyn_into::<web_sys::File>() {
             Ok(zip) => match read_zip(&zip).await {
                 Ok(files) => files,
                 Err(e) => {
@@ -95,16 +94,51 @@ pub async fn run(mut jar: Option<Vec<u8>>) {
         busy("Almost done. If the browser asks to keep this page's data, allow it.").await;
         persist_answered().await;
         if !files.worlds.is_empty() {
-            // Phase 3 of docs/WEB_PORT_PLAN.md imports them.
             let text = format!(
-                "The game is ready. The zip also has worlds in it ({}). They were not \
-                 imported: this version cannot do that yet. Keep the zip for later.",
+                "The game is ready. The zip also has worlds in it: {}. Import them too? They \
+                 are copied, and the zip stays as it is.",
                 files.worlds.join(", ")
             );
-            ask("done", &text).await;
+            // The button's value: "yes", or nothing.
+            if ask("worlds", &text).await.is_string() {
+                files.sounds.clear();
+                let text = import_worlds(files).await;
+                ask("done", &text).await;
+            }
         }
         return;
     }
+}
+
+/// Imports the worlds of an instance zip and says what became of them.
+async fn import_worlds(mut files: InstanceFiles) -> String {
+    let mut done = Vec::new();
+    let mut problems = String::new();
+    for world in files.worlds.clone() {
+        busy(&format!("Importing the world {world}…")).await;
+        let imported = async {
+            start_storage().await?;
+            let files = files.read_world(&world).map_err(|e| e.to_string())?;
+            let name = import_world_files(&world, files)
+                .map_err(|e| e.naming_folder(Path::new(&world)).to_string())?;
+            if let Err(e) = flush_storage().await {
+                // No half a world, and room for the next one.
+                delete_world(&name);
+                let _ = flush_storage().await;
+                return Err(e);
+            }
+            Ok(name)
+        };
+        match imported.await {
+            Ok(name) => done.push(name),
+            Err(e) => problems += &format!("\n\n{world} was not imported: {e}"),
+        }
+    }
+    let done = match done.as_slice() {
+        [] => "No world was imported.".to_string(),
+        names => format!("Imported: {}.", names.join(", ")),
+    };
+    done + &problems
 }
 
 async fn read_zip(zip: &web_sys::File) -> Result<InstanceFiles, String> {

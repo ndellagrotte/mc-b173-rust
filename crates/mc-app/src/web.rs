@@ -2,16 +2,19 @@
 //! starts the game on the page's canvas (`web/index.html`) with the files the
 //! first-run [`setup`] stored. Without them, or with `?setup` in the address,
 //! the setup page comes first. Start-up errors and panics are shown on the
-//! page.
+//! page. Worlds and settings are kept by
+//! [`mc_client::platform::web_storage`], for one tab at a time.
 //!
-//! For now the stored sounds are not played and nothing is saved.
+//! For now the stored sounds are not played.
 
 mod setup;
 
 use bevy::app::PanicHandlerPlugin;
 use bevy::prelude::*;
+use mc_client::app::ScreenKind;
 use mc_client::assets::ResourcesDir;
-use mc_client::{AppState, ClientConfig, StartAction};
+use mc_client::platform::web_storage;
+use mc_client::{ClientConfig, Game, StartAction};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -35,7 +38,8 @@ pub fn main() {
     std::panic::set_hook(Box::new(|info| {
         console_error_panic_hook::hook(info);
         show_error(&format!(
-            "The game has crashed. Reload the page to start again.\n\n{info}"
+            "The game has crashed. Reload the page to start again. Your world is as it was \
+             saved last, a few seconds ago at most.\n\n{info}"
         ));
     }));
     spawn_local(async {
@@ -56,6 +60,13 @@ async fn start() -> Result<(), String> {
                 .into(),
         );
     }
+    if !web_storage::lock_saves().await {
+        return Err(
+            "The game is already open in another tab or window. Two at once would damage \
+             your worlds. Close the other one, then reload this page."
+                .into(),
+        );
+    }
     let jar = match setup::installed_jar().await? {
         Some(jar) if !setup_wanted() => jar,
         jar => {
@@ -66,6 +77,9 @@ async fn start() -> Result<(), String> {
             return Ok(());
         }
     };
+    web_storage::start_storage()
+        .await
+        .map_err(|e| format!("Your worlds cannot be read: {e}\n\nReload the page to try again."))?;
     let config = ClientConfig::from_memory(jar, ResourcesDir::default(), StartAction::Title)
         .map_err(|e| e.to_string())?;
     show_status("");
@@ -80,8 +94,7 @@ async fn start() -> Result<(), String> {
         // It would replace the hook set in `main`.
         DefaultPlugins.build().disable::<PanicHandlerPlugin>(),
     )
-    .add_systems(OnEnter(AppState::Title), || show_setup_link(true))
-    .add_systems(OnExit(AppState::Title), || show_setup_link(false))
+    .add_systems(Update, update_setup_link)
     .run();
     Ok(())
 }
@@ -93,8 +106,17 @@ fn setup_wanted() -> bool {
         .is_some_and(|s| s.trim_start_matches('?').split('&').any(|p| p == "setup"))
 }
 
-/// Shows or hides "Replace game files", which is there while no world is
-/// open.
+/// Shows "Replace game files" on the main menu only: other screens have
+/// buttons in its corner.
+fn update_setup_link(game: NonSend<Game>, mut shown: Local<bool>) {
+    let menu = game.current_screen.as_ref().map(|s| &s.kind) == Some(&ScreenKind::MainMenu);
+    let show = menu && game.the_world.is_none() && !game.is_loading();
+    if *shown != show {
+        *shown = show;
+        show_setup_link(show);
+    }
+}
+
 fn show_setup_link(shown: bool) {
     if let Some(e) = element("setup-link") {
         e.unchecked_into::<web_sys::HtmlElement>()

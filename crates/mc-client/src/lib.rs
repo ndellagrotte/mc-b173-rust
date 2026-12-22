@@ -47,6 +47,7 @@
 
 pub mod app;
 pub mod assets;
+pub mod cached_storage;
 pub mod camera;
 pub mod clock;
 pub mod clouds;
@@ -83,6 +84,9 @@ pub mod terrain;
 pub mod textures;
 pub mod timer;
 pub mod weather;
+pub mod world_zip;
+pub mod write_queue;
+pub mod zip_files;
 
 use bevy::prelude::*;
 use mc_sim::stats::AchievementMap;
@@ -152,7 +156,8 @@ impl ClientConfig {
             paths,
             jar,
             resources,
-            username: None,
+            // Always the same: the statistics are filed under it.
+            username: Some("Player".into()),
             start,
             script: None,
         })

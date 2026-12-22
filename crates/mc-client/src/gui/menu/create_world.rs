@@ -11,7 +11,6 @@
 //! ([`parse_seed`]).
 
 use mc_core::java_random::JavaRandom;
-use mc_sim::player_controller::PlayerControllerSp;
 use mc_sim::save::SaveFormat;
 
 use super::display_parent;
@@ -199,14 +198,13 @@ impl Screen for GuiCreateWorld {
             self.create_clicked = true;
             let random = JavaRandom::new(clock::new_random_seed()).next_long();
             let var2 = parse_seed(self.textbox_seed.get_text(), random);
-            ctx.game.player_controller = Some(PlayerControllerSp::new());
             let folder = self.folder_name.clone();
             let name = self.textbox_world_name.get_text().to_string();
-            if let Err(e) = ctx.game.start_world(&folder, &name, var2) {
+            if let Err(e) = ctx.game.request_open_world(&folder, &name, var2) {
                 bevy::log::error!("{e}");
                 ctx.game.last_error = Some(e);
             }
-            ctx.display_gui_screen(None);
+            ctx.sync();
         }
     }
 

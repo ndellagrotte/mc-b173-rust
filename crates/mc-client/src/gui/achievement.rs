@@ -241,7 +241,7 @@ pub fn draw_achievement_window(
     // screen's repaints (LoadingScreenRenderer.java:59-122) have no window
     // over them (WP-4.9: the frames of a portal's load drew it).
     // src: Minecraft.java:585
-    if game.pending.is_some() {
+    if game.is_loading() {
         return;
     }
     let r = ScaledResolution::new(

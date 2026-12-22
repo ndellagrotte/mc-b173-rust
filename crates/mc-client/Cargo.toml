@@ -49,6 +49,8 @@ web-sys = { version = "0.3", features = [
     "FileSystemFileHandle",
     "FileSystemGetDirectoryOptions",
     "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemHandleKind",
     "FileSystemRemoveOptions",
     "FileSystemWritableFileStream",
     "HtmlAnchorElement",

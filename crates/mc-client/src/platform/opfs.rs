@@ -5,8 +5,8 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     DomException, File, FileSystemDirectoryHandle, FileSystemFileHandle,
-    FileSystemGetDirectoryOptions, FileSystemGetFileOptions, FileSystemRemoveOptions,
-    FileSystemWritableFileStream,
+    FileSystemGetDirectoryOptions, FileSystemGetFileOptions, FileSystemHandle,
+    FileSystemHandleKind, FileSystemRemoveOptions, FileSystemWritableFileStream,
 };
 
 use super::js_message;
@@ -47,6 +47,48 @@ pub async fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
     }
     .await;
     r.map_err(js_message)
+}
+
+/// The paths of all files in the directory `path`, relative to it, sorted;
+/// none when there is no such directory.
+pub async fn list_files(path: &str) -> Result<Vec<String>, String> {
+    let r = async {
+        let (parent, name) = parent(path, false).await?;
+        let root = JsFuture::from(parent.get_directory_handle(name)).await?;
+        let mut dirs: Vec<(FileSystemDirectoryHandle, String)> =
+            vec![(root.unchecked_into(), String::new())];
+        let mut files = Vec::new();
+        while let Some((dir, prefix)) = dirs.pop() {
+            let entries = dir.values();
+            loop {
+                let next: js_sys::IteratorNext =
+                    JsFuture::from(entries.next()?).await?.unchecked_into();
+                if next.done() {
+                    break;
+                }
+                let entry: FileSystemHandle = next.value().unchecked_into();
+                let path = format!("{prefix}{}", entry.name());
+                if entry.kind() == FileSystemHandleKind::Directory {
+                    dirs.push((entry.unchecked_into(), format!("{path}/")));
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        Ok(files)
+    };
+    Ok(found(r.await)?.unwrap_or_default())
+}
+
+/// Removes the directory at `path` if it is there and empty.
+pub async fn remove_if_empty(path: &str) {
+    let _: Result<(), JsValue> = async {
+        let (dir, name) = parent(path, false).await?;
+        JsFuture::from(dir.remove_entry(name)).await?;
+        Ok(())
+    }
+    .await;
 }
 
 /// Removes the file or the whole directory at `path`, if there is one.

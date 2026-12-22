@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 2 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 3 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -133,6 +133,18 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 9. Report quota errors on screen; never drop a save silently.
 
 **Exit:** create, play, reload and continue. Kill the tab during an autosave: the world still opens. A web-made world opens in the Prism client, and `testWorld` imports.
+
+**Results (2026-12-22)**
+
+- **Pass**, in headless Firefox 162 on the dev machine, with one substitution: the Prism client itself was not started. Instead the classes of the original b1.7.3 jar opened the exported worlds without a window with their own save code. All 399 chunks of a web-made world and all 522 of `testWorld` came out with the same blocks, entities and tile entities, and both worlds could be ticked and saved there.
+- **Kill during an autosave:** the browser was killed five times while `level.dat_new` was on the disk, at different moments. The world opened every time, no older than the last completed save. A host test also stops the queue after every single operation.
+- **Also checked:** hiding the page and leaving it save at once, also at Power saver; the browser asks before leaving an open world, and not on the title screen; a second tab is refused; a zip of `testWorld` imports, and a bad one is refused with nothing kept; an unopened world exports byte for byte as it was imported; deleting a world removes its folder; worlds in the instance zip are offered during setup.
+- **Full disk:** simulated by making the browser refuse writes. The page says that the game is not being saved, tries again every 3 seconds, and saved everything once writes worked again.
+- **Where things are:** `write_queue.rs` is the shared queue, `cached_storage.rs` the storage in memory, `platform/web_storage.rs` the task that writes to `data/` in OPFS, `platform/page.js` the page's half, `world_zip.rs` the zips. The queue is per world, so a full disk does not block deleting one.
+- **Frame limit:** a page that is hidden or left gets no more animation frames, so `page.js` runs the waiting one at once and the game saves in it. The Power saver limit therefore skips animation frames now; the event-loop timer of Phase 1 left no frame waiting.
+- **Export:** the native client still exports folders through `export.rs`; only the browser uses zips through `Storage`. The folder export can go in Phase 7.
+- **Player name:** always `Player` in the browser, because the statistics are filed under it.
+- **Not checked:** Chrome and Safari, a visible window, a disk that is really full, and a world with a Nether.
 
 ### Phase 4: Input and page behaviour
 

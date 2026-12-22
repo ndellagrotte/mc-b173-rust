@@ -2,8 +2,9 @@
 //! into memory, checked by the simulation's import validation
 //! ([`mc_sim::save::import::validate`]: the first block or item id Beta
 //! 1.7.3 does not define refuses it, and nothing is copied), then written
-//! into `saves/<name>` of the data directory through the native
-//! [`Storage`], `<name>` being the folder's name made unused the way
+//! into `saves/<name>` of the data directory through a [`Storage`]
+//! ([`import_files`], which the browser client also gives the files of a
+//! zip, [`crate::world_zip`]), `<name>` being the folder's name made unused the way
 //! `GuiCreateWorld.generateUnusedFolderName` does it (append `-`,
 //! GuiCreateWorld.java:52-58).
 //!
@@ -119,37 +120,60 @@ pub fn import_world(data_dir: &Path, src: &Path) -> Result<String, ImportError> 
     if files.is_empty() {
         return Err(ImportError::Read(format!("{} is empty", src.display())));
     }
-    // Validate a staged copy: nothing touches the saves directory unless
-    // every id is defined.
-    let mut staged = MemoryStorage::default();
-    for (rel, bytes) in &files {
-        staged
-            .write(&format!("import/{rel}"), bytes)
-            .map_err(|e| ImportError::Read(e.to_string()))?;
-    }
-    validate(&mut staged, STAGING).map_err(ImportError::Refused)?;
-
-    let fs = FsStorage::new(data_dir).map_err(|e| ImportError::Write(e.to_string()))?;
-    let store = SaveStore::shared(Box::new(fs.clone()), Box::new(WallClock));
-    let mut loader = SaveConverterMcRegion::new(store, SAVES_DIR);
-    let mut name = src
+    let name = src
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
         .unwrap_or_else(|| "World".to_string());
-    let mut fs = fs;
+    let fs = FsStorage::new(data_dir).map_err(|e| ImportError::Write(e.to_string()))?;
+    import_files(Box::new(fs), &name, files)
+}
+
+/// Imports the world folder `name` with `files` in it (by path) into the
+/// `saves/` of `storage` (module docs); returns its directory name there.
+pub fn import_files(
+    storage: Box<dyn Storage>,
+    name: &str,
+    files: Vec<(String, Vec<u8>)>,
+) -> Result<String, ImportError> {
+    // Validate a staged copy: nothing touches the saves directory unless
+    // every id is defined.
+    let prefix = format!("{STAGING}/");
+    let mut staged = MemoryStorage {
+        blobs: files
+            .into_iter()
+            .map(|(rel, bytes)| (format!("{prefix}{rel}"), bytes))
+            .collect(),
+    };
+    validate(&mut staged, STAGING).map_err(ImportError::Refused)?;
+
+    let store = SaveStore::shared(storage, Box::new(WallClock));
+    let mut loader = SaveConverterMcRegion::new(store.clone(), SAVES_DIR);
+    let mut name = name.to_string();
     // generateUnusedFolderName, also skipping folders that exist without a
     // level.dat (the import must not merge into them).
     while loader.get_world_info(&name).is_some()
-        || !fs
+        || !store
+            .borrow_mut()
+            .storage
             .list(&format!("{SAVES_DIR}/{name}"))
             .unwrap_or_default()
             .is_empty()
     {
         name.push('-');
     }
-    for (rel, bytes) in &files {
-        fs.write(&format!("{SAVES_DIR}/{name}/{rel}"), bytes)
+    // level.dat last: without it an interrupted import is not a world, with
+    // it all chunks are there.
+    let (level_dat, others): (Vec<_>, Vec<_>) = staged
+        .blobs
+        .into_iter()
+        .map(|(path, bytes)| (path[prefix.len()..].to_string(), bytes))
+        .partition(|(rel, _)| rel.starts_with("level.dat"));
+    for (rel, bytes) in others.into_iter().chain(level_dat) {
+        store
+            .borrow_mut()
+            .storage
+            .write(&format!("{SAVES_DIR}/{name}/{rel}"), &bytes)
             .map_err(|e| ImportError::Write(e.to_string()))?;
     }
     Ok(name)
