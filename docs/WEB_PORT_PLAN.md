@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 3 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 4 done, 2026-12-22, except for the manual pass of Phase 4. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -139,6 +139,7 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 - **Pass**, in headless Firefox 162 on the dev machine, with one substitution: the Prism client itself was not started. Instead the classes of the original b1.7.3 jar opened the exported worlds without a window with their own save code. All 399 chunks of a web-made world and all 522 of `testWorld` came out with the same blocks, entities and tile entities, and both worlds could be ticked and saved there.
 - **Kill during an autosave:** the browser was killed five times while `level.dat_new` was on the disk, at different moments. The world opened every time, no older than the last completed save. A host test also stops the queue after every single operation.
 - **Also checked:** hiding the page and leaving it save at once, also at Power saver; the browser asks before leaving an open world, and not on the title screen; a second tab is refused; a zip of `testWorld` imports, and a bad one is refused with nothing kept; an unopened world exports byte for byte as it was imported; deleting a world removes its folder; worlds in the instance zip are offered during setup.
+- **Correction (Phase 4):** leaving does not always save. Firefox writes nothing while its question is open, so the last save starts when the player agrees to leave and may not finish. The world stays whole, but up to 2 seconds of play, back to the last autosave, can be lost. Hiding the page first is safe.
 - **Full disk:** simulated by making the browser refuse writes. The page says that the game is not being saved, tries again every 3 seconds, and saved everything once writes worked again.
 - **Where things are:** `write_queue.rs` is the shared queue, `cached_storage.rs` the storage in memory, `platform/web_storage.rs` the task that writes to `data/` in OPFS, `platform/page.js` the page's half, `world_zip.rs` the zips. The queue is per world, so a full disk does not block deleting one.
 - **Frame limit:** a page that is hidden or left gets no more animation frames, so `page.js` runs the waiting one at once and the game saves in it. The Power saver limit therefore skips animation frames now; the event-loop timer of Phase 1 left no frame waiting.
@@ -159,6 +160,19 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 9. Screenshots (F2) download as PNG.
 
 **Exit:** a scripted and a manual pass over every screen, with no stuck keys or lost mouse capture.
+
+**Results (2026-12-22)**
+
+- **Scripted pass done**, in headless Firefox 162 on the dev machine, which does grant the pointer lock and the full screen. **The manual pass is open:** it needs a visible window.
+- **Mouse:** Esc, or anything else that ends the lock, opens the pause menu, once. Closing a menu with Esc cannot take the mouse again, because browsers do not count Esc as a click: the world then runs, a line on the page says to click, and the next click takes the mouse. The same happens if the lock is refused after a world has loaded. A refusal right after a click is tried again for as long as the browser counts the click. Motion counts only while the lock is held.
+- **Keys:** F1-F10, 13 Ctrl combinations, Tab, Space, Backspace, Alt, the arrows and others all reach the game and do nothing in the browser; F2 downloads a PNG. Ctrl and Tab can be bound. Keys and buttons held when the page loses the focus, or released in a menu, do not stick.
+- **Full screen:** F11 works both ways, in the world and in menus, and keeps the mouse. The game follows when the browser ends or refuses it. The whole page goes full screen, not the canvas, so that its notices show. Unlike vanilla, losing the focus does not end it. The Keyboard Lock API also holds back Ctrl+W, Ctrl+N and Ctrl+T there.
+- **Wheel:** taken from `wheelDeltaY`, 120 a notch in every browser; the pixel deltas that winit passes on differ. A touchpad gives a slot per 120. Shift, the sneak key, turns the wheel sideways in some browsers, which is undone.
+- **Clipboard:** the text comes from the page's paste event, so the browser asks nothing. Ctrl+V is kept from winit for that, since it would suppress the event.
+- **Hidden tab:** nothing ran in 6 seconds, and nothing was caught up on return. The game comes back to the pause menu.
+- **Found and fixed, native too:** the Enter and Tab keys carried no character, so Enter did not confirm the Create and Rename World screens and Tab did not change the field.
+- **Where things are:** `platform/input.js` and `platform/web_input.rs`; winit is not asked for the lock or the full screen, because it does not report what became of them.
+- **Simulated only:** Chrome's refusal after Esc, its sideways wheel, and touchpads. **Not checked:** Chrome and Safari, and so the Keyboard Lock API; real side buttons; a real touchpad.
 
 ### Phase 5: Sound
 

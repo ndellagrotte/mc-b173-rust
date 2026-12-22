@@ -67,11 +67,10 @@ use super::batch::GuiGl;
 use super::screen::{Screen, ScreenCtx};
 use crate::lang::StringTranslate;
 
-/// `Minecraft.hideQuitButton`: false when the game runs without an applet
-/// (or with `stand-alone=true`), as this client does, so the title screen
-/// has its Quit Game button.
+/// `Minecraft.hideQuitButton`: true in vanilla's browser applet, and so in the
+/// browser client.
 // src: Minecraft.java:123, :177-179
-pub const HIDE_QUIT_BUTTON: bool = false;
+pub use crate::platform::HIDE_QUIT_BUTTON;
 
 /// A stat's `statName` as Java builds it from the lang table
 /// (`StatCollector.translateToLocal`, StatBase.java's constructors).

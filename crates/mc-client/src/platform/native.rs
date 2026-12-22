@@ -5,10 +5,12 @@
 use std::path::Path;
 use std::time::Duration;
 
+use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, WindowMode};
 use bevy::winit::WinitSettings;
 use mc_sim::save::{SharedSaveStore, Storage, StorageError};
 
-use super::ImportState;
+use super::{ImportState, MouseCapture, PageInput};
 use crate::export::{self, ExportError, ExportReport};
 use crate::paths::SAVES_DIR;
 use crate::screenshot::{LocalTime, utc_time};
@@ -57,6 +59,10 @@ pub fn read_world_files(_name: &str) -> WorldFiles {
 /// Whether worlds come and go as zips, by the browser's file dialog and
 /// downloads, instead of folders the player names.
 pub const WORLDS_AS_ZIPS: bool = false;
+
+/// Whether the title screen has no Quit Game button: false, as when vanilla
+/// runs without an applet (or with `stand-alone=true`).
+pub const HIDE_QUIT_BUTTON: bool = false;
 
 /// An import that was started ([`import_world`]).
 #[derive(Debug)]
@@ -133,5 +139,66 @@ pub fn local_time(millis: i64) -> LocalTime {
 pub fn limit_frame_rate(_settings: &mut WinitSettings, _limited: bool, sleep_ms: Option<i64>) {
     if let Some(ms) = sleep_ms {
         std::thread::sleep(Duration::from_millis(ms as u64));
+    }
+}
+
+/// Nothing: winit passes on all there is, and does what it is told.
+pub fn take_page_input() -> PageInput {
+    PageInput {
+        mouse: MouseCapture::Held,
+        wheel: None,
+        pasted: None,
+        let_go: false,
+        fullscreen_ended: false,
+    }
+}
+
+/// Takes the mouse for the game or gives it back: locked (confined where
+/// locking is unsupported) and hidden while grabbed. `recenter` puts the
+/// pointer in the middle of the window.
+pub fn capture_mouse(
+    mut window: Mut<Window>,
+    mut cursor: Mut<CursorOptions>,
+    grab: bool,
+    recenter: bool,
+) {
+    let mode = if grab {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+    if cursor.grab_mode != mode {
+        cursor.grab_mode = mode;
+        cursor.visible = !grab;
+    }
+    if recenter {
+        let (w, h) = (window.width(), window.height());
+        window.set_cursor_position(Some(Vec2::new(w / 2.0, h / 2.0)));
+    }
+}
+
+/// Never needed: the mouse is always there to take.
+pub fn show_capture_hint(_shown: bool) {}
+
+/// Changes to or from the full screen.
+pub fn set_fullscreen(mut window: Mut<Window>, on: bool) {
+    let want = if on {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
+    };
+    if window.mode != want {
+        window.mode = want;
+    }
+}
+
+/// A window that loses the focus leaves the full screen, as vanilla does.
+pub const FULLSCREEN_NEEDS_FOCUS: bool = true;
+
+/// The text in the system clipboard.
+pub fn clipboard_text(clipboard: &mut bevy::clipboard::Clipboard) -> Option<String> {
+    match clipboard.fetch_text() {
+        bevy::clipboard::ClipboardRead::Ready(Ok(s)) => Some(s),
+        _ => None,
     }
 }

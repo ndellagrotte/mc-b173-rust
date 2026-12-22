@@ -315,13 +315,7 @@ fn clipboard_reader(
     cb: Option<&mut bevy::clipboard::Clipboard>,
 ) -> impl FnMut() -> Option<String> + '_ {
     let mut cb = cb;
-    move || {
-        let c = cb.as_mut()?;
-        match c.fetch_text() {
-            bevy::clipboard::ClipboardRead::Ready(Ok(s)) => Some(s),
-            _ => None,
-        }
-    }
+    move || crate::platform::clipboard_text(cb.as_mut()?)
 }
 
 /// The screen hook of `runTick` (module docs).

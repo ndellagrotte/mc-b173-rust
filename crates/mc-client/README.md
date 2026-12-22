@@ -57,7 +57,7 @@ harness presents the Vulkan surface at 60 Hz whatever the mode).
 | `input` | `MouseHelper`, `MovementInputFromOptions`, `MouseFilter`, LWJGL `Mouse`/`Keyboard` | the buffered events `runTick` drains, live key/button state, cursor grab |
 | `camera` | `EntityRenderer` (camera half) | `updateRenderer`, `getMouseOver`, `getFOVModifier`, `hurtCameraEffect`, `setupViewBobbing`, `orientCamera`, `setupCameraTransform`; the Bevy `Camera3d` (`MainCamera`, `McProjection`, `CameraState`) |
 | `storage` | — (D9) | the native `Storage` (atomic write-then-rename) and the wall `Clock` |
-| `platform` | — | what differs between the native and the browser client: the storage behind the data directory, files handed to the player, world import and export, local time, the frame limit's wait; `platform::opfs`, the browser's private file system; `platform::web_storage`, the saves in it; `platform/page.js`, the page's half (`docs/WEB_PORT_PLAN.md`) |
+| `platform` | — | what differs between the native and the browser client: the storage behind the data directory, files handed to the player, world import and export, local time, the frame limit's wait, the mouse capture, the full screen, the clipboard; `platform::opfs`, the browser's private file system; `platform::web_storage`, the saves in it; `platform::web_input`, the browser's mouse capture, wheel, pasting and full screen; `platform/page.js` and `platform/input.js`, the page's half (`docs/WEB_PORT_PLAN.md`) |
 | `write_queue` | — | the ordered queue of writes that both storages use |
 | `cached_storage` | — | the browser client's `Storage`: files in memory, changes queued for the disk per world |
 | `zip_files`, `world_zip` | — | zips the player hands over; a world as a zip, both ways |

@@ -9,6 +9,10 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::File;
 
+pub use super::web_input::{
+    FULLSCREEN_NEEDS_FOCUS, capture_mouse, clipboard_text, set_fullscreen, show_capture_hint,
+    take_page_input,
+};
 use super::web_storage::storage;
 pub use super::web_storage::{WorldFiles, read_world_files, take_leaving};
 use super::{ImportState, opfs};
@@ -40,6 +44,10 @@ pub fn flush_writes() -> Result<(), StorageError> {
 /// Whether worlds come and go as zips, by the browser's file dialog and
 /// downloads, instead of folders the player names.
 pub const WORLDS_AS_ZIPS: bool = true;
+
+/// Whether the title screen has no Quit Game button: a page has nothing to quit
+/// to. Vanilla left it out in its browser applet.
+pub const HIDE_QUIT_BUTTON: bool = true;
 
 /// The largest zip read: it is held in memory.
 pub const MAX_ZIP: f64 = (1u32 << 30) as f64;

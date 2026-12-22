@@ -19,6 +19,8 @@ pub const KEY_1: i32 = 2;
 pub const KEY_S: i32 = 31;
 /// `Keyboard.KEY_LSHIFT`.
 pub const KEY_LSHIFT: i32 = 42;
+/// `Keyboard.KEY_V` (Ctrl+V pastes, GuiTextField.java:44).
+pub const KEY_V: i32 = 47;
 /// `Keyboard.KEY_RSHIFT`.
 pub const KEY_RSHIFT: i32 = 54;
 /// `Keyboard.KEY_F1`: hide the GUI (Minecraft.java:1044).
@@ -196,6 +198,7 @@ mod tests {
         assert_eq!(key_name(KEY_1), Some("1"));
         assert_eq!(key_name(KEY_S), Some("S"));
         assert_eq!(key_name(KEY_LSHIFT), Some("LSHIFT"));
+        assert_eq!(key_name(KEY_V), Some("V"));
         assert_eq!(key_name(KEY_RSHIFT), Some("RSHIFT"));
         assert_eq!(key_name(KEY_F1), Some("F1"));
         assert_eq!(key_name(KEY_F2), Some("F2"));

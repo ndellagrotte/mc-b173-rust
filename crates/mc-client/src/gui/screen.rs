@@ -532,10 +532,12 @@ impl<'a> ScreenCtx<'a> {
         });
     }
 
-    /// `GuiScreen.getClipboardString()` (`None` when there is none).
+    /// `GuiScreen.getClipboardString()` (`None` when there is none). In a
+    /// browser the text has come with the key ([`crate::input::InputQueue::pasted`]).
     // src: GuiScreen.java:39-50
     pub fn get_clipboard_string(&mut self) -> Option<String> {
-        self.clipboard.as_mut().and_then(|f| f())
+        let pasted = self.game.input.pasted.take();
+        pasted.or_else(|| self.clipboard.as_mut().and_then(|f| f()))
     }
 
     /// `Keyboard.enableRepeatEvents(on)`: held keys repeat into `keyTyped`

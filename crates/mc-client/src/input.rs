@@ -22,9 +22,10 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseMotion, MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy::window::{CursorOptions, PrimaryWindow};
 
 use crate::keys;
+use crate::platform::{self, MouseCapture};
 use crate::settings::{
     GameSettings, KEY_BACK, KEY_FORWARD, KEY_JUMP, KEY_LEFT, KEY_RIGHT, KEY_SNEAK,
 };
@@ -88,6 +89,46 @@ pub struct InputQueue {
     pub pending_dy: f32,
     /// `Keyboard.enableRepeatEvents` (module docs).
     pub repeat_events: bool,
+    /// The text of the last Ctrl+V, where the browser hands it over with the
+    /// key (docs/WEB_PORT_PLAN.md Phase 4).
+    pub pasted: Option<String>,
+    /// Makes notches of a browser's wheel turns.
+    pub wheel_notches: WheelNotches,
+}
+
+/// Whole notches out of a wheel's turns. The game takes a step for every wheel
+/// event whatever its size, but a touchpad sends many small ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WheelNotches {
+    /// What is left of a notch.
+    rest: f32,
+    /// The time of the last turn, milliseconds.
+    last: Option<f64>,
+}
+
+impl WheelNotches {
+    /// The quiet time after which a turn is a new movement, milliseconds.
+    const PAUSE: f64 = 200.0;
+
+    /// The notches complete with a turn of `delta` (120 per notch) at `time`:
+    /// positive up. A new movement, or one the other way, gives its first
+    /// notch at once, however small it is.
+    pub fn turn(&mut self, delta: f32, time: f64) -> i32 {
+        let quiet = self.last.is_none_or(|t| time - t > Self::PAUSE);
+        self.last = Some(time);
+        if quiet || self.rest * delta < 0.0 {
+            self.rest = 0.0;
+            if delta.abs() < 120.0 {
+                // The sign stays, to tell the direction.
+                self.rest = f32::MIN_POSITIVE.copysign(delta);
+                return delta.signum() as i32;
+            }
+        }
+        self.rest += delta;
+        let notches = (self.rest / 120.0).trunc();
+        self.rest -= notches * 120.0;
+        notches as i32
+    }
 }
 
 impl InputQueue {
@@ -131,6 +172,25 @@ impl InputQueue {
     /// `Mouse.isButtonDown(button)`.
     pub fn is_button_down(&self, button: i32) -> bool {
         (0..3).contains(&button) && self.buttons_down[button as usize]
+    }
+
+    /// Releases everything held.
+    pub fn let_go(&mut self) {
+        for key in std::mem::take(&mut self.keys_down) {
+            self.push_key(key, false, '\0');
+        }
+        for button in 0..3 {
+            if self.is_button_down(button) {
+                self.push_button(button, false);
+            }
+        }
+    }
+
+    /// Records Ctrl+V, as LWJGL types it, with its text.
+    pub fn push_paste(&mut self, text: String) {
+        self.pasted = Some(text);
+        self.push_key(keys::KEY_V, true, '\u{16}');
+        self.push_key(keys::KEY_V, false, '\0');
     }
 
     /// Forgets every buffered event (a screen's `handleInput` drained them).
@@ -313,6 +373,10 @@ pub fn collect_device_input(
         wheel_in.clear();
         return;
     }
+    let page = platform::take_page_input();
+    if page.fullscreen_ended && game.fullscreen {
+        game.toggle_fullscreen();
+    }
     let q = &mut game.input;
     if let Ok(w) = windows.single()
         && let Some(p) = w.physical_cursor_position()
@@ -330,6 +394,8 @@ pub fn collect_device_input(
         let ch = match &e.logical_key {
             Key::Character(s) => s.chars().next().unwrap_or('\0'),
             Key::Space => ' ',
+            Key::Enter => '\r',
+            Key::Tab => '\t',
             _ => '\0',
         };
         q.push_key(code, e.state == ButtonState::Pressed, ch);
@@ -343,6 +409,15 @@ pub fn collect_device_input(
         };
         q.push_button(b, e.state == ButtonState::Pressed);
     }
+    if let Some(turns) = page.wheel {
+        wheel_in.clear();
+        for (delta, time) in turns {
+            let notches = q.wheel_notches.turn(delta, time);
+            for _ in 0..notches.abs() {
+                q.push_wheel(notches.signum() * 120);
+            }
+        }
+    }
     for e in wheel_in.read() {
         // One line (notch) is 120, LWJGL's Windows unit; pixels are rare.
         let d = match e.unit {
@@ -353,39 +428,46 @@ pub fn collect_device_input(
             q.push_wheel(d as i32);
         }
     }
-    q.pending_dx += motion.delta.x;
-    // Bevy's y grows downwards; LWJGL's getDY upwards.
-    q.pending_dy -= motion.delta.y;
+    if let Some(text) = page.pasted {
+        q.push_paste(text);
+    }
+    if page.let_go {
+        q.let_go();
+    }
+    if page.mouse == MouseCapture::Held {
+        q.pending_dx += motion.delta.x;
+        // Bevy's y grows downwards; LWJGL's getDY upwards.
+        q.pending_dy -= motion.delta.y;
+    }
+    match page.mouse {
+        MouseCapture::Lost => game.mouse_taken_back(),
+        // As vanilla is after a click elsewhere: the next click on the game
+        // takes the mouse (`Game::process_input`).
+        MouseCapture::Refused => game.set_ingame_not_in_focus(),
+        MouseCapture::Held | MouseCapture::Free => {}
+    }
 }
 
-/// Mirrors `Mouse.setGrabbed` onto the primary window: locked (confined
-/// where locking is unsupported) and hidden while grabbed. The scripted mode
-/// never grabs the desktop pointer.
+/// Mirrors `Mouse.setGrabbed` onto the primary window
+/// ([`platform::capture_mouse`]). The scripted mode never grabs the desktop
+/// pointer.
 pub fn apply_cursor_grab(
     device: Res<DeviceInput>,
     mut game: NonSendMut<crate::game::Game>,
     mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
-    let Ok((mut window, mut cursor)) = windows.single_mut() else {
+    let Ok((window, cursor)) = windows.single_mut() else {
         return;
     };
     let grab = game.mouse_helper.grabbed && device.0;
-    let mode = if grab {
-        CursorGrabMode::Locked
-    } else {
-        CursorGrabMode::None
-    };
-    if cursor.grab_mode != mode {
-        cursor.grab_mode = mode;
-        cursor.visible = !grab;
-    }
-    if game.mouse_helper.recenter {
-        game.mouse_helper.recenter = false;
-        if device.0 {
-            let (w, h) = (window.width(), window.height());
-            window.set_cursor_position(Some(Vec2::new(w / 2.0, h / 2.0)));
-        }
-    }
+    let recenter = std::mem::take(&mut game.mouse_helper.recenter) && device.0;
+    platform::capture_mouse(window, cursor, grab, recenter);
+    platform::show_capture_hint(
+        game.the_world.is_some()
+            && game.current_screen.is_none()
+            && !game.is_loading()
+            && !game.in_game_has_focus,
+    );
 }
 
 #[cfg(test)]
@@ -450,5 +532,41 @@ mod tests {
         q.clear_events();
         assert!(q.keyboard.is_empty() && q.mouse.is_empty());
         assert!(q.is_button_down(0));
+    }
+
+    #[test]
+    fn a_mouse_wheel_gives_a_notch_a_click() {
+        let mut w = WheelNotches::default();
+        assert_eq!(w.turn(120.0, 0.0), 1);
+        assert_eq!(w.turn(120.0, 50.0), 1);
+        assert_eq!(w.turn(-120.0, 100.0), -1);
+        assert_eq!(w.turn(-120.0, 5000.0), -1);
+        // Two at once, as an accelerated wheel sends them.
+        assert_eq!(w.turn(240.0, 5010.0), 2);
+        // macOS starts with a small part of a notch.
+        assert_eq!(w.turn(12.0, 9000.0), 1);
+    }
+
+    #[test]
+    fn a_touchpad_gives_a_notch_for_each_120() {
+        let mut w = WheelNotches::default();
+        let n: Vec<i32> = (0..10).map(|i| w.turn(-30.0, i as f64 * 16.0)).collect();
+        assert_eq!(n, [-1, 0, 0, 0, -1, 0, 0, 0, -1, 0]);
+        // The other way answers at once.
+        assert_eq!(w.turn(5.0, 170.0), 1);
+        assert_eq!(w.turn(5.0, 180.0), 0);
+    }
+
+    #[test]
+    fn letting_go_releases_what_is_held() {
+        let mut q = InputQueue::default();
+        q.push_key(17, true, 'w');
+        q.push_button(1, true);
+        q.clear_events();
+        q.let_go();
+        assert!(!q.is_key_down(17) && !q.is_button_down(1));
+        assert_eq!((q.keyboard.len(), q.mouse.len()), (1, 1));
+        q.let_go();
+        assert_eq!((q.keyboard.len(), q.mouse.len()), (1, 1));
     }
 }

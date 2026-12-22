@@ -858,6 +858,27 @@ impl Game {
         }
     }
 
+    /// A browser has taken the captured mouse back. That is how it answers
+    /// Esc, a key it does not pass on then, so the pause menu opens. While a
+    /// world loads there is none to open; the next click takes the mouse again.
+    pub fn mouse_taken_back(&mut self) {
+        if self.the_world.is_some() && !self.is_loading() {
+            self.display_in_game_menu();
+        }
+        self.set_ingame_not_in_focus();
+        // Should it pass Esc on after all, the menu would close at once.
+        self.input.keyboard.retain(|e| {
+            !matches!(
+                e,
+                InputEvent::Key {
+                    key: keys::KEY_ESCAPE,
+                    down: true,
+                    ..
+                }
+            )
+        });
+    }
+
     /// `displayInGameMenu()`.
     // src: Minecraft.java:773-777
     pub fn display_in_game_menu(&mut self) {
@@ -1607,6 +1628,8 @@ impl Game {
             warn!("cannot save the world: {e}");
         }
         self.sync_stats();
+        // The player comes back to the pause menu, not into the middle of it.
+        self.display_in_game_menu();
     }
 
     /// `startWorld(dir, levelName, seed)`.
@@ -2355,7 +2378,7 @@ impl Game {
             }
             self.update_camera_and_render(partial, camera_state);
         }
-        if !self.display_active && self.fullscreen {
+        if platform::FULLSCREEN_NEEDS_FOCUS && !self.display_active && self.fullscreen {
             self.toggle_fullscreen();
         }
         let now_nano = clock::nano_time();
@@ -2620,16 +2643,8 @@ pub fn apply_window_mode(
     game: NonSend<Game>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
 ) {
-    let Ok(mut w) = windows.single_mut() else {
-        return;
-    };
-    let want = if game.fullscreen {
-        bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current)
-    } else {
-        bevy::window::WindowMode::Windowed
-    };
-    if w.mode != want {
-        w.mode = want;
+    if let Ok(w) = windows.single_mut() {
+        platform::set_fullscreen(w, game.fullscreen);
     }
 }
 
@@ -2817,6 +2832,39 @@ mod tests {
         g.input.push_key(keys::KEY_ESCAPE, true, '\0');
         tick(&mut g);
         assert!(g.current_screen.is_none());
+        assert!(g.in_game_has_focus);
+    }
+
+    #[test]
+    fn the_browser_taking_the_mouse_back_pauses_once() {
+        let dir = TempDir::new("taken-back");
+        let mut g = game(&dir);
+        g.open_world("P", Some("5")).unwrap();
+        // While it loads there is no pause menu, only no mouse.
+        g.mouse_taken_back();
+        assert!(!g.in_game_has_focus);
+        g.run_pending_to_completion();
+        g.display_gui_screen(None);
+        assert!(g.in_game_has_focus);
+        // A browser that also passes Esc on does not close the menu with it.
+        g.input.push_key(keys::KEY_ESCAPE, true, '\0');
+        g.mouse_taken_back();
+        tick(&mut g);
+        assert_eq!(
+            g.current_screen.as_ref().map(|s| s.kind.clone()),
+            Some(ScreenKind::IngameMenu)
+        );
+        assert!(!g.in_game_has_focus && !g.mouse_helper.grabbed);
+        // The next Esc does.
+        g.input.push_key(keys::KEY_ESCAPE, true, '\0');
+        tick(&mut g);
+        assert!(g.current_screen.is_none() && g.in_game_has_focus);
+        // Refused then: the game goes on, and a click takes the mouse.
+        g.set_ingame_not_in_focus();
+        assert!(g.current_screen.is_none());
+        g.system_time = clock::current_time_millis();
+        g.input.push_button(0, true);
+        tick(&mut g);
         assert!(g.in_game_has_focus);
     }
 

@@ -52,6 +52,21 @@ body {
   pointer-events: none;
 }
 
+#capture-hint {
+  position: fixed;
+  bottom: 20%;
+  left: 50%;
+  translate: -50%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: #000c;
+  text-align: center;
+  pointer-events: none;
+}
+
 #error {
   background: #000;
   font: inherit;
