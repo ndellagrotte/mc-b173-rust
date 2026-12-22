@@ -57,7 +57,8 @@ harness presents the Vulkan surface at 60 Hz whatever the mode).
 | `input` | `MouseHelper`, `MovementInputFromOptions`, `MouseFilter`, LWJGL `Mouse`/`Keyboard` | the buffered events `runTick` drains, live key/button state, cursor grab |
 | `camera` | `EntityRenderer` (camera half) | `updateRenderer`, `getMouseOver`, `getFOVModifier`, `hurtCameraEffect`, `setupViewBobbing`, `orientCamera`, `setupCameraTransform`; the Bevy `Camera3d` (`MainCamera`, `McProjection`, `CameraState`) |
 | `storage` | — (D9) | the native `Storage` (atomic write-then-rename) and the wall `Clock` |
-| `platform` | — | what differs between the native and the browser client: the storage behind the data directory, files handed to the player, local time, the frame limit's wait (`docs/WEB_PORT_PLAN.md`) |
+| `platform` | — | what differs between the native and the browser client: the storage behind the data directory, files handed to the player, local time, the frame limit's wait; `platform::opfs`, the browser's private file system (`docs/WEB_PORT_PLAN.md`) |
+| `instance_zip` | — | reads the player's zipped Prism instance for the browser client: the sounds, decoded records, world names (`docs/WEB_PORT_PLAN.md`) |
 | `assets`, `lang` | `TexturePackDefault`/`TexturePackBase` (paths), `StringTranslate` | the jar (indexed in memory; PNG → RGBA / Bevy `Image`), `resources/` (a directory, or files in memory), the translation table |
 | `session` | `Session` | the player name |
 | `loading` | `LoadingScreenRenderer`, `IProgressUpdate` | the loading screen's text and progress (drawn by WP-3.6) |

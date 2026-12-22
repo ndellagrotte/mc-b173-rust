@@ -863,15 +863,12 @@ fn decibels(gain: f32) -> Decibels {
     }
 }
 
-/// Reads a file (`.mus` through [`mus::decode_mus`]).
+/// Reads a file (`.mus` through [`mus::decode_resource`]).
 fn read_file(resources: &ResourcesDir, entry: &SoundPoolEntry) -> Result<FileBytes, String> {
-    let mut bytes = resources
+    let bytes = resources
         .read(&entry.resource)
         .map_err(|e| format!("{}: {e}", entry.resource))?;
-    if entry.sound_name.to_ascii_lowercase().ends_with(".mus") {
-        let file = entry.resource.rsplit('/').next().unwrap_or_default();
-        bytes = mus::decode_mus(file, bytes);
-    }
+    let bytes = mus::decode_resource(&entry.resource, bytes);
     let mono = vorbis_channels(&bytes) == Some(1);
     Ok(FileBytes { bytes, mono })
 }

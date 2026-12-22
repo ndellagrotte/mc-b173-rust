@@ -41,6 +41,9 @@
 //! re-read and compare), its screens in [`gui::menu::export_world`].
 //! WP-4.3: [`perf`] (frame-time window, phase timings, start-up
 //! milestones; a project addition).
+//!
+//! Browser client (docs/WEB_PORT_PLAN.md): [`platform`] (what differs from
+//! native), [`instance_zip`] (the player's zipped Prism instance).
 
 pub mod app;
 pub mod assets;
@@ -56,6 +59,7 @@ pub mod gl_material;
 pub mod gui;
 pub mod import;
 pub mod input;
+pub mod instance_zip;
 pub mod item_renderer;
 pub mod jfmt;
 pub mod keys;

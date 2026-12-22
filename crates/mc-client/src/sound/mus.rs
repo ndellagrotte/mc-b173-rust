@@ -57,6 +57,16 @@ pub fn decode_mus(file_name: &str, mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
+/// The plain OGG bytes of the resource `name`
+/// (`"streaming/13.mus"`): a `.mus` file decoded, any other as it is.
+pub fn decode_resource(name: &str, bytes: Vec<u8>) -> Vec<u8> {
+    if name.to_ascii_lowercase().ends_with(".mus") {
+        decode_mus(name.rsplit('/').next().unwrap_or_default(), bytes)
+    } else {
+        bytes
+    }
+}
+
 /// The last segment of `new File(dir, name).toURI().toURL().getPath()`:
 /// `java.net.URI`'s quoting of a path. ASCII letters, digits and
 /// `-_.!~*'()` `:@&=+$,` `;/` stay; every other ASCII character (space,

@@ -1,0 +1,211 @@
+//! First-run setup (docs/WEB_PORT_PLAN.md, Phase 2): the page that takes the
+//! player's zipped Prism instance, and the game files it leaves in the
+//! browser's private file system:
+//!
+//! - `game/client.jar`: the client jar, from Mojang or the player;
+//! - `game/resources/<name>`: the sounds and music
+//!   ([`mc_client::instance_zip::InstanceFiles::sounds`]; the `.mus` files
+//!   are decoded already), if the player gave any;
+//! - `game/version`: [`VERSION`]. Written last and removed first, so files
+//!   of an interrupted setup do not count.
+
+use std::collections::BTreeMap;
+
+use mc_client::instance_zip::{InstanceFiles, read_instance_zip};
+use mc_client::platform::{js_message, opfs};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+
+/// The Beta 1.7.3 client jar at Mojang (WEB_PORT_PLAN W4). The path holds
+/// its SHA-1.
+const JAR_URL: &str =
+    "https://launcher.mojang.com/v1/objects/43db9b498cb67058d2e12d394e6507722e71bb45/client.jar";
+/// The jar's SHA-1.
+const JAR_SHA1: &str = "43db9b498cb67058d2e12d394e6507722e71bb45";
+
+/// The game files' directory.
+const DIR: &str = "game";
+/// The marker of a finished setup.
+const MARKER: &str = "game/version";
+/// The marker's content: the layout described above.
+const VERSION: &[u8] = b"1";
+const JAR: &str = "game/client.jar";
+const RESOURCES: &str = "game/resources";
+
+/// The largest zip read: it is held in memory.
+const MAX_ZIP: f64 = (1u32 << 30) as f64;
+
+#[wasm_bindgen(module = "/src/web/setup.js")]
+extern "C" {
+    async fn ask(stage: &str, text: &str) -> JsValue;
+    async fn busy(text: &str);
+    async fn persist_answered();
+    /// Loads the page again, without `?setup`.
+    pub fn reload();
+}
+
+/// The jar of a finished setup, or `None`: there was none, or its files are
+/// damaged.
+pub async fn installed_jar() -> Result<Option<Vec<u8>>, String> {
+    let files = async {
+        if opfs::read(MARKER).await?.as_deref() != Some(VERSION) {
+            return Ok(None);
+        }
+        opfs::read(JAR).await
+    };
+    let jar = files.await.map_err(|e: String| {
+        format!(
+            "This browser does not let the page store files, which the game needs. \
+             If this is a private window, use a normal one.\n\n({e})"
+        )
+    })?;
+    match jar {
+        Some(jar) if sha1(&jar).await? == JAR_SHA1 => Ok(Some(jar)),
+        _ => Ok(None),
+    }
+}
+
+/// Shows the setup page until the game files are stored. `jar` is the
+/// installed one when they are being replaced.
+pub async fn run(mut jar: Option<Vec<u8>>) {
+    let stage = if jar.is_some() { "replace" } else { "files" };
+    let mut problem = String::new();
+    loop {
+        // A file, or the "without sound" button.
+        let files = match ask(stage, &problem).await.dyn_into::<web_sys::File>() {
+            Ok(zip) => match read_zip(&zip).await {
+                Ok(files) => files,
+                Err(e) => {
+                    problem = e;
+                    continue;
+                }
+            },
+            Err(_) => InstanceFiles::default(),
+        };
+        let jar = match &mut jar {
+            Some(jar) => jar,
+            none => none.insert(get_jar().await),
+        };
+        if let Err(e) = store(jar, &files.sounds).await {
+            // Leave nothing half done, least of all in a full storage.
+            let _ = opfs::remove(DIR).await;
+            problem = format!("The game files could not be stored in this browser: {e}");
+            continue;
+        }
+        busy("Almost done. If the browser asks to keep this page's data, allow it.").await;
+        persist_answered().await;
+        if !files.worlds.is_empty() {
+            // Phase 3 of docs/WEB_PORT_PLAN.md imports them.
+            let text = format!(
+                "The game is ready. The zip also has worlds in it ({}). They were not \
+                 imported: this version cannot do that yet. Keep the zip for later.",
+                files.worlds.join(", ")
+            );
+            ask("done", &text).await;
+        }
+        return;
+    }
+}
+
+async fn read_zip(zip: &web_sys::File) -> Result<InstanceFiles, String> {
+    busy("Reading the zip…").await;
+    if zip.size() > MAX_ZIP {
+        return Err(
+            "This zip is larger than 1 GB. Zip the instance again without its saves folder.".into(),
+        );
+    }
+    let bytes = opfs::read_file(zip).await.map_err(|e| {
+        format!(
+            "This file cannot be read. If it is a folder, zip it first. ({})",
+            js_message(e)
+        )
+    })?;
+    read_instance_zip(bytes).map_err(|e| e.to_string())
+}
+
+/// The client jar from Mojang; while that fails, from the player.
+async fn get_jar() -> Vec<u8> {
+    busy("Downloading the Beta 1.7.3 client from Mojang…").await;
+    let mut jar = fetch_jar().await;
+    loop {
+        let problem = match jar {
+            Ok(jar) => return jar,
+            Err(e) => e,
+        };
+        // A file, or the "try again" button.
+        jar = match ask("jar", &problem).await.dyn_into::<web_sys::File>() {
+            Ok(file) => {
+                busy("Checking the file…").await;
+                match opfs::read_file(&file).await {
+                    Ok(bytes) => checked_jar(bytes).await,
+                    Err(e) => Err(js_message(e)),
+                }
+                .map_err(|e| format!("{} cannot be used: {e}.", file.name()))
+            }
+            Err(_) => {
+                busy("Downloading the Beta 1.7.3 client from Mojang…").await;
+                fetch_jar().await
+            }
+        };
+    }
+}
+
+async fn fetch_jar() -> Result<Vec<u8>, String> {
+    let fetched = async {
+        let window = web_sys::window().ok_or("no window")?;
+        let response = JsFuture::from(window.fetch_with_str(JAR_URL));
+        let response: web_sys::Response = response.await.map_err(js_message)?.unchecked_into();
+        if !response.ok() {
+            return Err(format!("the server answered {}", response.status()));
+        }
+        let body = response.array_buffer().map_err(js_message)?;
+        let body = JsFuture::from(body).await.map_err(js_message)?;
+        checked_jar(js_sys::Uint8Array::new(&body).to_vec()).await
+    };
+    fetched.await.map_err(|e: String| {
+        // Some browser messages end in a full stop of their own.
+        let e = e.trim_end_matches('.');
+        format!("Could not download the Beta 1.7.3 client from Mojang: {e}.")
+    })
+}
+
+/// `jar`, if it is the right one.
+async fn checked_jar(jar: Vec<u8>) -> Result<Vec<u8>, String> {
+    let sha1 = sha1(&jar).await?;
+    if sha1 == JAR_SHA1 {
+        Ok(jar)
+    } else {
+        Err(format!(
+            "it is not the Beta 1.7.3 client (SHA-1 {sha1}, expected {JAR_SHA1})"
+        ))
+    }
+}
+
+async fn sha1(bytes: &[u8]) -> Result<String, String> {
+    let digest = async {
+        let subtle = web_sys::window().ok_or("no window")?.crypto()?.subtle();
+        let bytes = js_sys::Uint8Array::from(bytes);
+        JsFuture::from(subtle.digest_with_str_and_buffer_source("SHA-1", &bytes)?).await
+    };
+    let digest = digest.await.map_err(js_message)?;
+    Ok(js_sys::Uint8Array::new(&digest)
+        .to_vec()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Replaces the stored game files (module docs).
+async fn store(jar: &[u8], sounds: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+    busy("Storing the game files…").await;
+    opfs::remove(MARKER).await?;
+    opfs::remove(DIR).await?;
+    opfs::write(JAR, jar).await?;
+    for (i, (name, bytes)) in sounds.iter().enumerate() {
+        if i % 20 == 0 {
+            busy(&format!("Storing the sounds… {i} of {}", sounds.len())).await;
+        }
+        opfs::write(&format!("{RESOURCES}/{name}"), bytes).await?;
+    }
+    opfs::write(MARKER, VERSION).await
+}

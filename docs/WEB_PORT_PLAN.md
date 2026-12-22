@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 and 1 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 2 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -94,7 +94,6 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 - **Choices:** the stack size is set in `mc-app/build.rs`, not in `RUSTFLAGS`, so every way of building gets it. `MusicOutput` (`sound/music.rs`) replaces `StreamOutput`; its browser half ends each track at once. The jar relies on the browser's HTTP cache (Mojang allows 14 days) until Phase 2 stores it.
 - **Not checked:** a visible browser window, so real frame rates and mouse capture are open. Headless Firefox delivers only about 30-50 frames a second here.
 - **For Phase 6:** the release `.wasm` is 120 MB, 19 MB with gzip, before `wasm-opt`. About one section is rebuilt per frame, as section 2 predicted for the mesh budget, so distant terrain is still filling in 20 seconds after a world opens. Item 3 there should fix most of it.
-- **Before Phase 2:** the dev machine's Prism instance has never been launched and has no `resources/`, so the zip import has nothing real to test with, and the tests that use real sounds skip themselves. Launch it once from Prism.
 - **Memory while building:** a release wasm build and a native test build together exhaust the dev machine's 7.5 GB. Run them one after the other.
 
 ### Phase 2: First-run setup
@@ -108,6 +107,18 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 7. Offer "Play without sound" and "Replace game files".
 
 **Exit:** a fresh browser profile goes from zip to title screen; a second visit goes straight there, offline from Mojang.
+
+**Results (2026-12-22)**
+
+- **Pass**, in headless Firefox 162 on the dev machine, with the real Prism instance zipped (98 MB unpacked, half of it not the game's). Storing takes about 4 seconds. A second visit reaches the title screen in 1.2 seconds with Mojang blocked.
+- **Checked against the instance:** 326 sound files are stored; the 313 that are not records are byte-identical, and a host test compares all of them, records decoded, with what the native client reads.
+- **Also checked:** every refusal in item 4 except the size limits (host test only); a failed download, a wrong file from the server and from the player, and the player's own jar; full storage; leaving the page while files are being stored, after which setup starts again.
+- **Where things are:** `mc-client/src/instance_zip.rs` reads the zip, `platform/opfs.rs` is the file system, `mc-app/src/web/setup.rs` and `setup.js` are the page. The files are under `game/` in OPFS; `game/version` is the marker.
+- **"Replace game files"** is a link in the title screen's corner, hidden while a world is open. It leads to `?setup`, which also works typed in.
+- **`persist()`:** Firefox asks the player, and reloading takes the question away. The page asks at the first click or drop, then waits for the answer for at most 15 seconds before it reloads. Headless Firefox never answers, so the prompt itself is not checked.
+- **For Phase 3:** worlds in the zip are only named, with a note that they were not imported. `read_instance_zip` finds them but does not return their files yet.
+- **For Phase 5:** the stored sounds are not loaded yet. `.mus` files keep their names but are already decoded, so they must not go through `mus::decode_resource` again.
+- **Not checked:** Chrome and Safari, and a visible browser window.
 
 ### Phase 3: Worlds that persist
 

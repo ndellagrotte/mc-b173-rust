@@ -1,23 +1,19 @@
-//! The browser entry point (docs/WEB_PORT_PLAN.md, Phase 1): checks for
-//! WebGPU, fetches the client jar from Mojang, checks its SHA-1 and starts
-//! the game on the page's canvas (`web/index.html`). Start-up errors and
-//! panics are shown on the page.
+//! The browser entry point (docs/WEB_PORT_PLAN.md): checks for WebGPU, then
+//! starts the game on the page's canvas (`web/index.html`) with the files the
+//! first-run [`setup`] stored. Without them, or with `?setup` in the address,
+//! the setup page comes first. Start-up errors and panics are shown on the
+//! page.
 //!
-//! For now there are no sounds and nothing is saved.
+//! For now the stored sounds are not played and nothing is saved.
+
+mod setup;
 
 use bevy::app::PanicHandlerPlugin;
 use bevy::prelude::*;
 use mc_client::assets::ResourcesDir;
-use mc_client::{ClientConfig, StartAction};
+use mc_client::{AppState, ClientConfig, StartAction};
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-
-/// The Beta 1.7.3 client jar at Mojang (WEB_PORT_PLAN W4). The path holds
-/// its SHA-1.
-const JAR_URL: &str =
-    "https://launcher.mojang.com/v1/objects/43db9b498cb67058d2e12d394e6507722e71bb45/client.jar";
-/// The jar's SHA-1.
-const JAR_SHA1: &str = "43db9b498cb67058d2e12d394e6507722e71bb45";
+use wasm_bindgen_futures::spawn_local;
 
 /// The page's canvas.
 const CANVAS: &str = "#game";
@@ -60,10 +56,16 @@ async fn start() -> Result<(), String> {
                 .into(),
         );
     }
-    show_status("Downloading the Beta 1.7.3 client from Mojang…");
-    let jar = fetch_jar()
-        .await
-        .map_err(|e| format!("Could not download the Beta 1.7.3 client from Mojang: {e}"))?;
+    let jar = match setup::installed_jar().await? {
+        Some(jar) if !setup_wanted() => jar,
+        jar => {
+            show_status("");
+            setup::run(jar).await;
+            // Wasm memory never shrinks, and setup may have used a lot.
+            setup::reload();
+            return Ok(());
+        }
+    };
     let config = ClientConfig::from_memory(jar, ResourcesDir::default(), StartAction::Title)
         .map_err(|e| e.to_string())?;
     show_status("");
@@ -78,44 +80,25 @@ async fn start() -> Result<(), String> {
         // It would replace the hook set in `main`.
         DefaultPlugins.build().disable::<PanicHandlerPlugin>(),
     )
+    .add_systems(OnEnter(AppState::Title), || show_setup_link(true))
+    .add_systems(OnExit(AppState::Title), || show_setup_link(false))
     .run();
     Ok(())
 }
 
-/// [`JAR_URL`]'s bytes, checked against [`JAR_SHA1`].
-async fn fetch_jar() -> Result<Vec<u8>, String> {
-    let window = web_sys::window().ok_or("no window")?;
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_str(JAR_URL))
-        .await
-        .map_err(js_message)?
-        .unchecked_into();
-    if !response.ok() {
-        return Err(format!("the server answered {}", response.status()));
-    }
-    let body = response.array_buffer().map_err(js_message)?;
-    let body = JsFuture::from(body).await.map_err(js_message)?;
-    let jar = js_sys::Uint8Array::new(&body);
-    let subtle = window.crypto().map_err(js_message)?.subtle();
-    let digest = subtle
-        .digest_with_str_and_buffer_source("SHA-1", &jar)
-        .map_err(js_message)?;
-    let digest = JsFuture::from(digest).await.map_err(js_message)?;
-    let sha1: String = js_sys::Uint8Array::new(&digest)
-        .to_vec()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if sha1 != JAR_SHA1 {
-        return Err(format!("wrong file (SHA-1 {sha1}, expected {JAR_SHA1})"));
-    }
-    Ok(jar.to_vec())
+/// Whether the address asks for the setup page (`?setup`).
+fn setup_wanted() -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .is_some_and(|s| s.trim_start_matches('?').split('&').any(|p| p == "setup"))
 }
 
-/// A JavaScript exception's text.
-fn js_message(e: JsValue) -> String {
-    match e.dyn_ref::<js_sys::Error>() {
-        Some(e) => String::from(e.message()),
-        None => format!("{e:?}"),
+/// Shows or hides "Replace game files", which is there while no world is
+/// open.
+fn show_setup_link(shown: bool) {
+    if let Some(e) = element("setup-link") {
+        e.unchecked_into::<web_sys::HtmlElement>()
+            .set_hidden(!shown);
     }
 }
 
@@ -126,15 +109,17 @@ fn show_status(text: &str) {
 
 /// Shows an error in place of the game.
 fn show_error(text: &str) {
+    show_setup_link(false);
     set_text("status", "");
     set_text("error", text);
 }
 
 fn set_text(id: &str, text: &str) {
-    if let Some(e) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id(id))
-    {
+    if let Some(e) = element(id) {
         e.set_text_content(Some(text));
     }
+}
+
+fn element(id: &str) -> Option<web_sys::Element> {
+    web_sys::window()?.document()?.get_element_by_id(id)
 }

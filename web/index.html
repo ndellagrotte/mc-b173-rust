@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Minecraft Beta 1.7.3 (Rust)</title>
     <link data-trunk rel="css" href="style.css" />
+    <link data-trunk rel="copy-file" href="../b1.7.3-mmc-instance/b1.7.3.zip" />
     <!-- Size optimisation is Phase 6 of docs/WEB_PORT_PLAN.md. -->
     <link data-trunk rel="rust" href="../crates/mc-app/Cargo.toml" data-bin="mc_b173" data-wasm-opt="0" />
   </head>
@@ -14,6 +15,71 @@
     <!-- mc-app/src/web.rs writes these two; style.css hides them while empty. -->
     <p id="status" role="status">Loading the game…</p>
     <pre id="error" role="alert"></pre>
+    <!-- Shown by web.rs while no world is open. -->
+    <a id="setup-link" href="?setup" hidden>Replace game files</a>
+    <!-- mc-app/src/web/setup.rs. data-stage picks the parts that show (style.css). -->
+    <main id="setup" hidden>
+      <h1>Minecraft Beta 1.7.3 (Rust)</h1>
+      <p id="setup-message" role="status"></p>
+      <section class="files replace">
+        <p>
+          The game's sounds and music come from your own copy, in
+          <a href="https://prismlauncher.org">Prism Launcher</a>. You do this once.
+        </p>
+        <label class="drop">
+          <strong>Zip your Prism <code>b1.7.3</code> instance folder and drop it here</strong>
+          <span>or click to choose the zip</span>
+          <input type="file" accept=".zip,application/zip" />
+        </label>
+        <p>The zip stays in this browser. It is never sent anywhere.</p>
+        <details>
+          <summary>Where is the folder?</summary>
+          <p>
+            In Prism, select the instance and choose Folder. Zip everything you see there,
+            <code>instance.cfg</code> included. The folder itself is here:
+          </p>
+          <dl>
+            <dt>Windows</dt>
+            <dd><code>%APPDATA%\PrismLauncher\instances\b1.7.3</code></dd>
+            <dt>macOS</dt>
+            <dd><code>~/Library/Application Support/PrismLauncher/instances/b1.7.3</code></dd>
+            <dt>Linux</dt>
+            <dd><code>~/.local/share/PrismLauncher/instances/b1.7.3</code></dd>
+            <dt>Linux, Flatpak</dt>
+            <dd><code>~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances/b1.7.3</code></dd>
+          </dl>
+        </details>
+        <details>
+          <summary>No such instance yet?</summary>
+          <p>
+            <a href="b1.7.3.zip" download>Download b1.7.3.zip</a>, add it in Prism with Add
+            Instance, Import, and launch it once so that Prism downloads the sounds. Then zip its
+            folder.
+          </p>
+        </details>
+      </section>
+      <section class="files">
+        <button type="button">Play without sound</button>
+        <p>You can add the sounds later: "Replace game files" on the title screen.</p>
+      </section>
+      <section class="replace">
+        <button type="button">Remove the sounds</button>
+        <a href="./">Back to the game</a>
+      </section>
+      <section class="jar">
+        <p>Try again, or choose the file yourself. In Prism's own folder, it is</p>
+        <p><code>libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar</code></p>
+        <button type="button">Try again</button>
+        <label class="drop">
+          <strong>Drop the client jar here</strong>
+          <span>or click to choose it</span>
+          <input type="file" accept=".jar" />
+        </label>
+      </section>
+      <section class="done">
+        <button type="button">Start the game</button>
+      </section>
+    </main>
     <noscript><p>This game needs JavaScript and WebAssembly.</p></noscript>
   </body>
 </html>

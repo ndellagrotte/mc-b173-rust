@@ -30,6 +30,14 @@ pub fn save_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     download(&name, bytes).map_err(|e| format!("cannot download {name}: {e:?}"))
 }
 
+/// A JavaScript exception's text.
+pub fn js_message(e: JsValue) -> String {
+    match e.dyn_ref::<js_sys::Error>() {
+        Some(e) => String::from(e.message()),
+        None => format!("{e:?}"),
+    }
+}
+
 fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
     let document = web_sys::window()
         .and_then(|w| w.document())

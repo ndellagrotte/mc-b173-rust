@@ -2,7 +2,8 @@
 //! (docs/WEB_PORT_PLAN.md, Phase 1): the storage behind the data directory,
 //! files handed to the player, the local time zone and the frame-rate
 //! limit's wait. [`native`] and [`web`] have the same functions; this module
-//! re-exports the target's.
+//! re-exports the target's. `opfs` is the browser's file system, for the
+//! browser only.
 //!
 //! Outside this module only the audio output ([`crate::sound::music`]) and
 //! the binary (`mc-app`) look at the target. The clocks need no switch:
@@ -18,3 +19,5 @@ pub use native::*;
 mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
+#[cfg(target_arch = "wasm32")]
+pub mod opfs;

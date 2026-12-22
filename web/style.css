@@ -42,3 +42,92 @@ body {
   overflow-wrap: anywhere;
   overflow: auto;
 }
+
+#setup-link {
+  position: fixed;
+  top: 0;
+  right: 0;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+a {
+  color: #9cf;
+}
+
+#setup {
+  position: fixed;
+  inset: 0;
+  padding: 2rem max(1.5rem, 50vw - 21rem);
+  background: #181818;
+  overflow: auto;
+}
+
+#setup h1 {
+  margin: 0 0 1.5rem;
+  font-size: 1.5rem;
+}
+
+/* Only the parts of the stage at hand (setup.js). */
+#setup section {
+  display: none;
+}
+
+#setup[data-stage="files"] .files,
+#setup[data-stage="replace"] .replace,
+#setup[data-stage="jar"] .jar,
+#setup[data-stage="done"] .done {
+  display: block;
+}
+
+#setup-message {
+  padding: 0.75rem 1rem;
+  background: #2c2c2c;
+  border-left: 4px solid #fc6;
+  overflow-wrap: anywhere;
+}
+
+#setup-message:empty {
+  display: none;
+}
+
+.drop {
+  display: grid;
+  gap: 0.25rem;
+  margin: 1rem 0;
+  padding: 2.5rem 1rem;
+  border: 2px dashed #888;
+  text-align: center;
+  cursor: pointer;
+}
+
+.drop:hover,
+.drop:focus-within {
+  border-color: #fff;
+  background: #222;
+}
+
+/* Out of sight but still reachable with the keyboard. */
+.drop input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#setup summary {
+  cursor: pointer;
+}
+
+#setup dd {
+  margin: 0 0 0.5rem;
+}
+
+#setup code {
+  overflow-wrap: anywhere;
+}
+
+#setup button {
+  margin: 1rem 1rem 0 0;
+  padding: 0.5rem 1rem;
+  font: inherit;
+}
