@@ -22,7 +22,7 @@
 //! returns the first NaN operand, quieted, otherwise; ARM gives
 //! `0x7ff8_0000_0000_0000`, wasm leaves the sign unspecified and LLVM's
 //! constant folder picks the positive one. The oracle is x86-64, so those
-//! expressions are spelled out with the private `x86_nan` and `x86_add`, which give
+//! expressions are spelled out with the internal `x86_nan` and `x86_add`, which give
 //! the x86-64 bits on every target.
 //!
 //! fdlibm notice, preserved as its licence requires:
@@ -85,7 +85,7 @@ fn quiet(a: f64) -> f64 {
 /// this `a` (`a - a` for infinite or NaN `a`, `(a - a) / 0`,
 /// `(a - a) / (a - a)`): `a` itself, quieted, if `a` is NaN, else the default
 /// NaN.
-fn x86_nan(a: f64) -> f64 {
+pub(crate) fn x86_nan(a: f64) -> f64 {
     if a.is_nan() {
         quiet(a)
     } else {

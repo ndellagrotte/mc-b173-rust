@@ -78,6 +78,52 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -Dwarnings
       - name: Check format
         run: cargo fmt --all -- --check
+  wasm-check:
+    # docs/WEB_PORT_PLAN.md Phase 0: the simulation crates stay buildable for the
+    # browser (PLAN_v4 D9). rust-toolchain.toml lists the wasm targets.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ubuntu-latest-cargo-wasm-check-${{ hashFiles('**/Cargo.toml') }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - name: Check the simulation crates for wasm32-unknown-unknown
+        run: cargo check -p mc-core -p mc-nbt -p mc-sim --target wasm32-unknown-unknown
+  golden-wasi:
+    # docs/WEB_PORT_PLAN.md Phase 0, check B: the default golden suite as wasm, which
+    # catches 32-bit usize and float differences. The checkout is mounted at its own
+    # path because fixtures are located by CARGO_MANIFEST_DIR.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ubuntu-latest-cargo-golden-wasi-${{ hashFiles('**/Cargo.toml') }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+        with:
+          version: "52.0.0"
+      - name: Run the golden suite under wasmtime
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --dir ${{ github.workspace }}
+        run: cargo test --no-fail-fast --target wasm32-wasip1 -p mc-core -p mc-nbt -p mc-sim -p mc-golden
   golden-regen:
     # Manual only. Regenerates golden fixtures from the Java oracle (PLAN_v4 §4.1).
     # Needs the git-ignored reference tree, so it only does real work on a

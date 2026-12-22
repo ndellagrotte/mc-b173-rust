@@ -72,10 +72,17 @@ pub mod jmath {
         strict_math::log(a)
     }
 
-    /// `Math.sqrt(a)`: correctly rounded by IEEE-754, identical everywhere.
+    /// `Math.sqrt(a)`: correctly rounded by IEEE-754, identical everywhere
+    /// except for the bits of a NaN result, which are made x86-64's
+    /// (`strict_math` module docs, "NaN bit patterns").
     #[inline]
     pub fn sqrt(a: f64) -> f64 {
-        a.sqrt()
+        let r = a.sqrt();
+        if r.is_nan() {
+            strict_math::x86_nan(a)
+        } else {
+            r
+        }
     }
 }
 

@@ -16,7 +16,7 @@
 //!   `tests/golden/math/math-sweep-strict/expected.jsonl`, when present.
 //!
 //! `math_sweep_report` reports (run with `--nocapture` to see the table) and
-//! fails if `std`'s `sqrt` (correctly rounded by IEEE-754), the input
+//! fails if `std`'s `sqrt` (correctly rounded by IEEE-754; NaN bits aside), the input
 //! generation or `jmath` disagrees with the oracle.
 //! `golden_math_sweep_strict_eq` / `golden_math_sweep_strict_fixture_eq` are
 //! the strict fixture checks of `mc_core::jmath` through `mc_golden::run`
@@ -337,12 +337,20 @@ fn math_sweep_report() {
         }
     }
 
-    let sqrt = &tallies["sqrt"][0];
-    assert_eq!(
-        sqrt.mismatches, 0,
-        "std sqrt must be exact: {:?}",
-        sqrt.first
-    );
+    // A NaN's bits depend on the hardware (`mc_core::strict_math` docs), so
+    // `std` only has to agree that the result is NaN; `jmath` must match bits.
+    for input in inputs.iter().filter(|i| i.function == "sqrt") {
+        let want = f64::from_bits(expected[&(input.function.to_owned(), input.i)].2);
+        let got = input.x.sqrt();
+        assert!(
+            got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()),
+            "std sqrt must be exact: i={} x={} expected={} actual={}",
+            input.i,
+            bits(input.x),
+            bits(want),
+            bits(got)
+        );
+    }
     for function in &functions {
         let jmath = &tallies[function][2];
         assert_eq!(

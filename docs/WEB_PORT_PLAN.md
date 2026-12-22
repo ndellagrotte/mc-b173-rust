@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** proposed, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phase 0 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -54,6 +54,20 @@ Each phase ends in something that runs. Native must still build, and `cargo test
 5. Add both to `ci.yml`: a wasm32 check of the sim crates, and the default golden suite on WASI.
 
 **Exit:** a WebGPU sample renders here; all default fixtures and soaks pass on WASI.
+
+**Results (2026-12-22)**
+
+- **Tools:** Rust 1.99.0, `trunk` 0.22.3, `wasmtime` 52.0.0, `wasm-bindgen` 0.2.129, on Fedora 45 Asahi (aarch64, 16K pages). All prebuilt binaries work.
+- **Check A: pass.** Bevy's hosted WebGPU example (`bevy.org/examples-webgpu/`, 3D Scene) renders in Firefox 162 with no flags. Chrome is not installed and was not tried.
+- **Check B: pass.** On WASI, 724 default tests pass and none fail; all five soaks match the oracle, at 885-1,323 ticks/s with the five running at once. Not run on WASI: two `#[should_panic]` tests (a wasm panic aborts, so the test harness skips them) and two tests that need the oracle build.
+- **Found and fixed:** `jmath::sqrt` returned a NaN with the wrong sign bit for negative inputs. It failed three `math_sweep_report` tests on wasm and on native ARM alike. x86-64 hardware already gives the expected bits.
+
+To repeat check B from the repository root (add `-p mc-golden --test golden_soak -- --ignored` in place of the packages for the soaks):
+
+```bash
+CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
+  cargo test --target wasm32-wasip1 -p mc-core -p mc-nbt -p mc-sim -p mc-golden
+```
 
 ### Phase 1: Boot to the title screen
 
