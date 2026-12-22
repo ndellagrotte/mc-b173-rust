@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 4 done, 2026-12-22, except for the manual pass of Phase 4. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 4 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -163,7 +163,7 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 
 **Results (2026-12-22)**
 
-- **Scripted pass done**, in headless Firefox 162 on the dev machine, which does grant the pointer lock and the full screen. **The manual pass is open:** it needs a visible window.
+- **Pass.** Scripted, in headless Firefox 162 on the dev machine, which does grant the pointer lock and the full screen; and by hand, by the owner, who found nothing wrong.
 - **Mouse:** Esc, or anything else that ends the lock, opens the pause menu, once. Closing a menu with Esc cannot take the mouse again, because browsers do not count Esc as a click: the world then runs, a line on the page says to click, and the next click takes the mouse. The same happens if the lock is refused after a world has loaded. A refusal right after a click is tried again for as long as the browser counts the click. Motion counts only while the lock is held.
 - **Keys:** F1-F10, 13 Ctrl combinations, Tab, Space, Backspace, Alt, the arrows and others all reach the game and do nothing in the browser; F2 downloads a PNG. Ctrl and Tab can be bound. Keys and buttons held when the page loses the focus, or released in a menu, do not stick.
 - **Full screen:** F11 works both ways, in the world and in menus, and keeps the mouse. The game follows when the browser ends or refuses it. The whole page goes full screen, not the canvas, so that its notices show. Unlike vanilla, losing the focus does not end it. The Keyboard Lock API also holds back Ctrl+W, Ctrl+N and Ctrl+T there.
