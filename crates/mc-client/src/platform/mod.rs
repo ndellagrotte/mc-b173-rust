@@ -6,10 +6,11 @@
 //! re-exports the target's. `opfs`, the browser's file system, `web_storage`,
 //! the saves in it, and `web_input` are for the browser only.
 //!
-//! Outside this module only the audio output ([`crate::sound::music`]) and
-//! the binary (`mc-app`) look at the target. The clocks need no switch:
-//! [`crate::clock`] and [`crate::perf`] use `web-time`, which is `std::time`
-//! on native targets and `performance.now()` / `Date.now()` in a browser.
+//! Outside this module only the audio output (`kira_output` and `web_output`
+//! in [`crate::sound`]) and the binary (`mc-app`) look at the target. The
+//! clocks need no switch: [`crate::clock`] and [`crate::perf`] use `web-time`,
+//! which is `std::time` on native targets and `performance.now()` /
+//! `Date.now()` in a browser.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;

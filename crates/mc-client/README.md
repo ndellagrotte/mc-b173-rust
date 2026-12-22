@@ -71,7 +71,7 @@ harness presents the Vulkan surface at 60 Hz whatever the mode).
 | `export` (WP-4.5) | — (D5) | the export of a world: validate, copy, re-read and compare (below, "Export") |
 | `debug` | `GuiIngame`'s F3 block | the F3 text (`DebugText`, `DebugSources`) |
 | `events` | `IWorldAccess`, `SoundManager` call sites, `EntityPlayerSP`'s calls into `Minecraft` | `WorldEventMsg`, `ClientSound`, `ClientEvent` |
-| `sound` (WP-3.8) | `SoundManager`, `SoundPool`, `SoundPoolEntry`, `CodecMus`/`MusInputStream`, `RenderGlobal.playSound`/`playRecord`/`playAuxSFX` (sound half) | the `SoundManager` resource on `bevy_kira_audio` (below) |
+| `sound` (WP-3.8) | `SoundManager`, `SoundPool`, `SoundPoolEntry`, `CodecMus`/`MusInputStream`, `RenderGlobal.playSound`/`playRecord`/`playAuxSFX` (sound half) | the `SoundManager` resource, its output on `bevy_kira_audio` or, in a browser, on Web Audio (below) |
 | `script` | — | the scripted-input dev mode |
 | `textures` | `RenderEngine`, `TextureFX` and its subclasses, `ColorizerGrass`/`ColorizerFoliage`/`ColorizerWater` | the texture cache (`Handle<Image>` by jar name, with a CPU copy), the terrain and items atlases, the animated tiles written every tick, the colour maps (WP-3.2) |
 | `jfmt`, `clock`, `paths` | JDK behaviour | `Float/Double.toString`, `parseFloat`/`parseInt`, `String.split`/`hashCode`; the clocks and `new Random()`'s seed; the default paths |
@@ -258,8 +258,9 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
 
 ## Audio (WP-3.8)
 
-`sound::SoundPlugin` (added by `ClientPlugin`) owns `bevy_kira_audio`'s
-`AudioPlugin` and the `SoundManager` resource (`Minecraft.sndManager`).
+`sound::SoundPlugin` (added by `ClientPlugin`) owns the `SoundManager` resource
+(`Minecraft.sndManager`) and the output that makes its decisions heard:
+`sound::kira_output` in the native client, `sound::web_output` in a browser.
 
 - At start-up it runs `loadSoundSettings` and installs every file under
   `resources/` (`sound/`, `newsound/` → sounds; `streaming/` → records;
@@ -272,8 +273,8 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
   16-block range check for `PlaySound`).
 - Other parts call it directly: `ResMut<SoundManager>` then
   `play_sound_fx(name, volume, pitch)` (GUI clicks, WP-3.6),
-  `play_sound(name, x, y, z, volume, pitch)`. Plays are handed to kira in
-  `PostUpdate`.
+  `play_sound(name, x, y, z, volume, pitch)`. Plays are handed to the
+  output in `PostUpdate`.
 - `RecordPlayingMessage("C418 - <name>")` is `ingameGUI.setRecordPlayingMessage`
   for the HUD (WP-3.6).
 - `sound::library` models the paulscode/OpenAL behaviour vanilla relied on:
@@ -281,12 +282,18 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
   volume` above 1, 64 for records) recomputed as the listener moves, and
   left/right panning of mono sounds from the listener's yaw (an approximation
   of OpenAL's panner; stereo files are not panned).
-- `.mus` records are decoded (`sound::mus`) before kira sees them. Short
-  sounds are decoded once and cached as `bevy_kira_audio` sources; music and
-  records are read on the async task pool and then *streamed*, as paulscode
-  streamed them, on a second kira manager (`sound::music::MusicOutput`, opened on
-  the first music or record play), since `bevy_kira_audio` only plays fully
-  decoded sounds.
+- Native output: `.mus` records are decoded (`sound::mus`) before kira sees
+  them. Short sounds are decoded once and cached as `bevy_kira_audio` sources;
+  music and records are read on the async task pool and then *streamed*, as
+  paulscode streamed them, on a second kira manager
+  (`sound::music::MusicOutput`, opened on the first music or record play),
+  since `bevy_kira_audio` only plays fully decoded sounds.
+- Browser output (`web_output.js`): an effect is a Web Audio buffer, decoded
+  by the browser at its first play and kept; music and records are media
+  elements that read their files from the browser's private file system. Both
+  are panned by kira's law. Kira itself would mix on the main thread there and
+  break up in every long frame. Browsers allow no sound before the first click
+  or key: until then effects are dropped and tracks wait.
 - Within a frame the shell's `ClientEvent`s, `ClientSound`s and the
   simulation's `WorldEventMsg`s are handled as three streams in that order,
   not interleaved in call order, and `RenderGlobal.playSound`'s range check
@@ -294,7 +301,8 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
   matters in a frame that runs several ticks: it can change which
   clock-seeded variant a pool picks, or tip a sound right at the 16-block
   edge.
-- `MC_SOUND_LOG=1` logs every decision (`sound: <name> -> <file> vol .. pitch
+- `MC_SOUND_LOG=1`, or `?sound-log` in the page's address (the log is the
+  browser's console), logs every decision (`sound: <name> -> <file> vol .. pitch
   .. range .. at (x, y, z)` or `fx`), misses (`sound: no such sound: ..`),
   out-of-range skips, music and record starts and stops.
 - Without an audio device kira cannot start; after a few seconds of plays

@@ -202,3 +202,9 @@ pub fn clipboard_text(clipboard: &mut bevy::clipboard::Clipboard) -> Option<Stri
         _ => None,
     }
 }
+
+/// Whether every sound decision is to be logged: `MC_SOUND_LOG=1` in the
+/// environment.
+pub fn sound_log_wanted() -> bool {
+    std::env::var_os("MC_SOUND_LOG").is_some_and(|v| v == "1")
+}

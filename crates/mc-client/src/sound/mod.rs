@@ -1,8 +1,10 @@
 //! Audio (WP-3.8): `SoundManager` (SoundManager.java) as a Bevy resource,
 //! its three `SoundPool`s ([`pool`]), `CodecMus` ([`mus`]), the sound half
 //! of `RenderGlobal.playAuxSFX` ([`aux_sfx`]) and of `RenderGlobal.playSound`
-//! / `playRecord`, on `bevy_kira_audio` through a model of the paulscode
-//! library vanilla used ([`library`]).
+//! / `playRecord`, through a model of the paulscode library vanilla used
+//! ([`library`]). Its commands are carried out by `output`: `kira_output`
+//! (`bevy_kira_audio`) in the native client, `web_output` (Web Audio) in a
+//! browser.
 //!
 //! Inputs, each frame after [`crate::GameFrameSet`]:
 //! - [`ClientEvent::Settings`]`(SoundOptionsChanged)` →
@@ -15,38 +17,37 @@
 //! Other client parts call the resource directly, e.g. a GUI button's
 //! `mc.sndManager.playSoundFX("random.click", 1.0F, 1.0F)` (GuiScreen.java:58)
 //! is `ResMut<SoundManager>` + [`SoundManager::play_sound_fx`]. The library
-//! commands are turned into kira plays in `PostUpdate`, so any system of the
-//! frame may call it.
+//! commands are carried out in `PostUpdate`, so any system of the frame may
+//! call it.
 //!
 //! `RenderGlobal.playRecord`'s other half, `ingameGUI.setRecordPlayingMessage`,
 //! is published as [`RecordPlayingMessage`] for the HUD (WP-3.6).
 //!
-//! Dev aid: with `MC_SOUND_LOG=1` in the environment every play decision is
-//! logged at info level (`sound: ...`), as are the misses.
+//! Dev aid: with `MC_SOUND_LOG=1` in the environment, or `?sound-log` in the
+//! page's address, every play decision is logged at info level (`sound: ...`),
+//! as are the misses.
 //!
 //! Statics: `SoundManager.sndSystem` and `loaded` are static in Java, so they
 //! outlive `forceReload`'s `new SoundManager()`; here they are fields that
 //! [`SoundManager::force_reload`] carries over.
 
 pub mod aux_sfx;
+#[cfg(not(target_arch = "wasm32"))]
+mod kira_output;
 pub mod library;
 pub mod mus;
-pub mod music;
+#[cfg(not(target_arch = "wasm32"))]
+mod music;
 pub mod pool;
+#[cfg(target_arch = "wasm32")]
+mod web_output;
 
-use std::collections::BTreeMap;
-use std::io::Cursor;
+#[cfg(not(target_arch = "wasm32"))]
+use kira_output as output;
+#[cfg(target_arch = "wasm32")]
+use web_output as output;
 
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
-use bevy_kira_audio::prelude::{Decibels, StaticSoundData};
-use bevy_kira_audio::{
-    Audio, AudioControl, AudioInstance, AudioPlugin, AudioSource, AudioSystemSet, AudioTween,
-    PlaybackState,
-};
-use kira::Tween;
-use kira::sound::PlaybackState as KiraState;
-use kira::sound::static_sound::StaticSoundHandle;
 use mc_core::JavaRandom;
 use mc_sim::world::events::WorldEvent;
 
@@ -54,12 +55,11 @@ use crate::assets::{ResourcesDir, SoundPoolKind};
 use crate::events::{ClientEvent, ClientSound, WorldEventMsg};
 use crate::game::Game;
 use crate::settings::SettingsEffect;
-use crate::{GameFrameSet, clock};
+use crate::{GameFrameSet, clock, platform};
 
 use self::aux_sfx::{AuxSound, aux_sfx_sound};
-use self::library::{ATTENUATION_LINEAR, Command, SoundLibrary};
-use self::music::{Levels, MusicHandle, MusicOutput};
-use self::pool::{SoundPool, SoundPoolEntry};
+use self::library::{ATTENUATION_LINEAR, SoundLibrary};
+use self::pool::SoundPool;
 
 /// The source name of the background music.
 // src: SoundManager.java:65
@@ -127,7 +127,7 @@ pub struct SoundManager {
     aux_world_rand: JavaRandom,
     /// The client's `Math.random()` stream for `playAuxSFX` 1003.
     aux_math_random: JavaRandom,
-    /// `MC_SOUND_LOG=1`.
+    /// Every decision is logged ([`platform::sound_log_wanted`]).
     pub log: bool,
 }
 
@@ -648,21 +648,13 @@ pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<AudioPlugin>() {
-            app.add_plugins(AudioPlugin);
-        }
+        output::build(app);
         let mut m = SoundManager::new();
-        m.log = std::env::var_os("MC_SOUND_LOG").is_some_and(|v| v == "1");
+        m.log = platform::sound_log_wanted();
         app.insert_resource(m)
-            .init_resource::<KiraBackend>()
-            .insert_non_send(MusicOutput::default())
             .add_message::<RecordPlayingMessage>()
             .add_systems(Startup, sound_startup)
-            .add_systems(Update, process_sound_messages.after(GameFrameSet))
-            .add_systems(
-                PostUpdate,
-                apply_sound_commands.before(AudioSystemSet::PlayTypedChannels),
-            );
+            .add_systems(Update, process_sound_messages.after(GameFrameSet));
     }
 }
 
@@ -766,12 +758,9 @@ fn client_sound(m: &mut SoundManager, game: &mut Game, resources: &ResourcesDir,
 /// before the world change and its loading screen
 /// (EntityPlayerSP.java:58-59); the port's world change blocks the frame
 /// that raised it for seconds. The calls go through the `SoundManager` as
-/// usual; the static plays among the library's commands start on kira's
-/// own audio thread ([`MusicOutput`]'s manager) rather than as
-/// `bevy_kira_audio` commands, which only `PostUpdate` would run. Later
+/// usual, and the output starts them now ([`output::play_now`]). Later
 /// updates and stops reach them like any other play.
 pub fn play_client_sounds_now(bw: &mut World, sounds: Vec<ClientSound>) {
-    use bevy::ecs::system::RunSystemOnce;
     if sounds.is_empty() || bw.get_resource::<SoundManager>().is_none() {
         return;
     }
@@ -783,381 +772,14 @@ pub fn play_client_sounds_now(bw: &mut World, sounds: Vec<ClientSound>) {
             client_sound(&mut m, &mut game, &resources, s);
         }
     });
-    let r = bw.run_system_once(
-        |m: ResMut<SoundManager>,
-         be: ResMut<KiraBackend>,
-         out: NonSendMut<MusicOutput>,
-         resources: Res<ResourcesDir>,
-         audio: Res<Audio>,
-         sources: ResMut<Assets<AudioSource>>,
-         instances: ResMut<Assets<AudioInstance>>| {
-            apply_commands(m, be, out, resources, audio, sources, instances, true);
-        },
-    );
-    if let Err(e) = r {
+    if let Err(e) = output::play_now(bw) {
         warn!("sound: {e}");
     }
 }
 
-/// A sound the backend has started (or is reading).
-struct Live {
-    /// A static sound's `bevy_kira_audio` instance.
-    instance: Option<Handle<AudioInstance>>,
-    /// A streaming sound (music, records) on [`MusicOutput`].
-    stream: Option<MusicHandle>,
-    /// A static sound started at once ([`play_client_sounds_now`]) on
-    /// [`MusicOutput`].
-    direct: Option<StaticSoundHandle>,
-    /// A streaming sound's file being read off the main thread.
-    reading: Option<Task<Result<FileBytes, String>>>,
-    mono: bool,
-    gain: f32,
-    pan: f32,
-    pitch: f32,
-    /// An `Update` arrived while the instance was still a queued
-    /// `bevy_kira_audio` command (it becomes an asset in
-    /// `AudioSystemSet::PlayTypedChannels`, after this frame's commands);
-    /// `gain`/`pan` are applied once the asset exists.
-    pending_update: bool,
-    queued_frames: u32,
-    name: String,
-}
-
-impl Live {
-    fn levels(&self) -> Levels {
-        Levels {
-            gain: self.gain,
-            pan: self.mono.then_some(self.pan),
-            pitch: self.pitch,
-        }
-    }
-}
-
-/// A file's bytes (`.mus` already decoded) and whether it is mono.
-struct FileBytes {
-    bytes: Vec<u8>,
-    mono: bool,
-}
-
-/// The kira side of [`library`]: decoded sounds (cached by `soundName`, as
-/// paulscode caches its buffers by identifier), the playing instances, and
-/// the output check.
-#[derive(Resource, Default)]
-pub struct KiraBackend {
-    cache: BTreeMap<String, Option<(Handle<AudioSource>, bool)>>,
-    live: BTreeMap<u64, Live>,
-    /// No audio output: plays never leave the queue (kira could not open a
-    /// device). Decisions are still made and logged.
-    pub output_dead: bool,
-}
-
-/// After this many frames still queued, a play counts as never starting.
-const DEAD_OUTPUT_FRAMES: u32 = 300;
-
-/// Linear amplitude → kira decibels (≤ -60 dB is silence).
-fn decibels(gain: f32) -> Decibels {
-    if gain <= 0.001 {
-        Decibels::SILENCE
-    } else {
-        Decibels((20.0 * gain.log10()).max(Decibels::SILENCE.0))
-    }
-}
-
-/// Reads a file (`.mus` through [`mus::decode_resource`]).
-fn read_file(resources: &ResourcesDir, entry: &SoundPoolEntry) -> Result<FileBytes, String> {
-    let bytes = resources
-        .read(&entry.resource)
-        .map_err(|e| format!("{}: {e}", entry.resource))?;
-    let bytes = mus::decode_resource(&entry.resource, bytes);
-    let mono = vorbis_channels(&bytes) == Some(1);
-    Ok(FileBytes { bytes, mono })
-}
-
-/// Reads and fully decodes a static sound; `(sound, mono)`.
-fn decode_file(
-    resources: &ResourcesDir,
-    entry: &SoundPoolEntry,
-) -> Result<(StaticSoundData, bool), String> {
-    let f = read_file(resources, entry)?;
-    let sound = StaticSoundData::from_cursor(Cursor::new(f.bytes))
-        .map_err(|e| format!("{}: {e}", entry.resource))?;
-    Ok((sound, f.mono))
-}
-
-/// The channel count of an OGG Vorbis stream's identification header.
-pub fn vorbis_channels(bytes: &[u8]) -> Option<u8> {
-    let head = &bytes[..bytes.len().min(4096)];
-    let i = head.windows(7).position(|w| w == b"\x01vorbis")?;
-    // packet type, "vorbis", u32 version, u8 channels
-    head.get(i + 11).copied()
-}
-
-fn is_playing_state(s: &PlaybackState) -> bool {
-    !matches!(s, PlaybackState::Stopped | PlaybackState::Stopping { .. })
-}
-
-/// The library's commands into kira (module docs).
-fn apply_sound_commands(
-    m: ResMut<SoundManager>,
-    be: ResMut<KiraBackend>,
-    out: NonSendMut<MusicOutput>,
-    resources: Res<ResourcesDir>,
-    audio: Res<Audio>,
-    sources: ResMut<Assets<AudioSource>>,
-    instances: ResMut<Assets<AudioInstance>>,
-) {
-    apply_commands(m, be, out, resources, audio, sources, instances, false);
-}
-
-/// [`apply_sound_commands`]; with `direct`, static plays start at once on
-/// [`MusicOutput`]'s manager ([`play_client_sounds_now`]).
-#[allow(clippy::too_many_arguments)]
-fn apply_commands(
-    mut m: ResMut<SoundManager>,
-    mut be: ResMut<KiraBackend>,
-    mut out: NonSendMut<MusicOutput>,
-    resources: Res<ResourcesDir>,
-    audio: Res<Audio>,
-    mut sources: ResMut<Assets<AudioSource>>,
-    mut instances: ResMut<Assets<AudioInstance>>,
-    direct: bool,
-) {
-    let log = m.log;
-    let Some(lib) = m.snd_system.as_mut() else {
-        return;
-    };
-    let be = &mut *be;
-    let out = &mut *out;
-    // 1. ended sounds, the output check, updates left pending last frame
-    let mut ended = Vec::new();
-    for (&id, l) in be.live.iter_mut() {
-        if let Some(h) = l.direct.as_ref() {
-            if h.state() == KiraState::Stopped {
-                ended.push(id);
-            }
-            continue;
-        }
-        if let Some(h) = l.stream.as_mut() {
-            if let Some(e) = h.pop_error() {
-                warn!("sound: cannot decode {}: {e}", l.name);
-            }
-            if h.is_stopped() {
-                ended.push(id);
-            }
-            continue;
-        }
-        let Some(h) = &l.instance else {
-            continue;
-        };
-        if l.pending_update
-            && let Some(mut i) = instances.get_mut(h)
-        {
-            l.pending_update = false;
-            i.set_decibels(decibels(l.gain), AudioTween::default());
-            if l.mono {
-                i.set_panning(l.pan, AudioTween::default());
-            }
-        }
-        let st = audio.state(h);
-        if matches!(st, PlaybackState::Queued) {
-            l.queued_frames += 1;
-            if l.queued_frames > DEAD_OUTPUT_FRAMES && !be.output_dead {
-                be.output_dead = true;
-                warn!(
-                    "sound: no audio output (kira could not open a device?); sounds are decided and logged but not heard"
-                );
-            }
-        } else if !is_playing_state(&st) {
-            ended.push(id);
-        }
-    }
-    if be.output_dead {
-        ended.extend(be.live.keys().copied());
-    }
-    for id in ended {
-        be.live.remove(&id);
-        lib.on_finished(id);
-    }
-    // 2. streaming files that finished reading
-    let mut done = Vec::new();
-    for (&id, l) in be.live.iter_mut() {
-        if let Some(t) = l.reading.as_mut()
-            && let Some(r) = check_ready(t)
-        {
-            l.reading = None;
-            done.push((id, r));
-        }
-    }
-    for (id, r) in done {
-        let l = be.live.get_mut(&id).expect("live");
-        let r = r.and_then(|f| {
-            l.mono = f.mono;
-            out.play(f.bytes, l.levels())
-                .map_err(|e| format!("{}: {e}", l.name))
-        });
-        match r {
-            Ok(h) => l.stream = Some(h),
-            Err(e) => {
-                warn!("sound: cannot decode {e}");
-                be.live.remove(&id);
-                lib.on_finished(id);
-            }
-        }
-    }
-    // 3. the listener's movement, then the queued commands
-    lib.frame_update();
-    for c in lib.take_commands() {
-        match c {
-            Command::Play {
-                id,
-                entry,
-                streaming,
-                gain,
-                pan,
-                pitch,
-            } => {
-                if be.output_dead {
-                    lib.on_finished(id);
-                    continue;
-                }
-                let mut l = Live {
-                    instance: None,
-                    direct: None,
-                    stream: None,
-                    reading: None,
-                    mono: false,
-                    gain,
-                    pan,
-                    pitch,
-                    pending_update: false,
-                    queued_frames: 0,
-                    name: entry.sound_name.clone(),
-                };
-                if streaming {
-                    // music and records: read off the main thread, then
-                    // streamed (MusicOutput), not cached
-                    let e = entry.clone();
-                    let res = resources.clone();
-                    let pool = AsyncComputeTaskPool::get_or_init(Default::default);
-                    l.reading = Some(pool.spawn(async move { read_file(&res, &e) }));
-                } else {
-                    let cached =
-                        be.cache.entry(entry.sound_name.clone()).or_insert_with(
-                            || match decode_file(&resources, &entry) {
-                                Ok((sound, mono)) => {
-                                    Some((sources.add(AudioSource { sound }), mono))
-                                }
-                                Err(e) => {
-                                    warn!("sound: cannot decode {e}");
-                                    None
-                                }
-                            },
-                        );
-                    let Some((h, mono)) = cached.clone() else {
-                        lib.on_finished(id);
-                        continue;
-                    };
-                    l.mono = mono;
-                    let started = if direct {
-                        sources
-                            .get(&h)
-                            .map(|a| a.sound.clone())
-                            .and_then(|data| start_direct(out, data, &l))
-                    } else {
-                        None
-                    };
-                    match started {
-                        Some(handle) => {
-                            if log {
-                                info!("sound: {} started at once", l.name);
-                            }
-                            l.direct = Some(handle);
-                        }
-                        None => l.instance = Some(start(&audio, h, &l)),
-                    }
-                }
-                be.live.insert(id, l);
-            }
-            Command::Update { id, gain, pan } => {
-                if let Some(l) = be.live.get_mut(&id) {
-                    l.gain = gain;
-                    l.pan = pan;
-                    let levels = l.levels();
-                    if let Some(s) = l.stream.as_mut() {
-                        s.set_levels(levels);
-                    } else if let Some(s) = l.direct.as_mut() {
-                        s.set_volume(decibels(gain), Tween::default());
-                        if l.mono {
-                            s.set_panning(pan, Tween::default());
-                        }
-                    } else if let Some(h) = &l.instance {
-                        if let Some(mut i) = instances.get_mut(h) {
-                            i.set_decibels(decibels(gain), AudioTween::default());
-                            if l.mono {
-                                i.set_panning(pan, AudioTween::default());
-                            }
-                        } else {
-                            // still a queued play command: apply next frame
-                            l.pending_update = true;
-                        }
-                    }
-                    // (still reading: the play uses gain/pan)
-                }
-            }
-            Command::Stop { id } => {
-                if let Some(mut l) = be.live.remove(&id) {
-                    if let Some(s) = l.stream.as_mut() {
-                        let position = s.stop();
-                        if log {
-                            info!("sound: stream {} stopped at {position:.2} s", l.name);
-                        }
-                    }
-                    if let Some(h) = &l.instance
-                        && let Some(mut i) = instances.get_mut(h)
-                    {
-                        i.stop(AudioTween::default());
-                    }
-                    if let Some(s) = l.direct.as_mut() {
-                        s.stop(Tween::default());
-                    }
-                    if log {
-                        info!("sound: stop {}", l.name);
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Starts a static sound at once on [`MusicOutput`] with its current levels
-/// (`None` without an output there).
-fn start_direct(
-    out: &mut MusicOutput,
-    data: StaticSoundData,
-    l: &Live,
-) -> Option<StaticSoundHandle> {
-    match out.play_static(data, l.levels())? {
-        Ok(h) => Some(h),
-        Err(e) => {
-            warn!("sound: cannot play {}: {e}", l.name);
-            None
-        }
-    }
-}
-
-/// Queues the kira play of a sound with its current gain, pan and pitch.
-fn start(audio: &Audio, h: Handle<AudioSource>, l: &Live) -> Handle<AudioInstance> {
-    let mut cmd = audio.play(h);
-    cmd.with_volume(decibels(l.gain))
-        .with_playback_rate(l.pitch as f64);
-    if l.mono {
-        cmd.with_panning(l.pan);
-    }
-    cmd.handle()
-}
-
 #[cfg(test)]
 mod tests {
+    use super::library::Command;
     use super::*;
 
     #[derive(Default)]
@@ -1429,23 +1051,6 @@ mod tests {
         assert_eq!(m.field_587_e, 0);
     }
 
-    #[test]
-    fn decibel_mapping() {
-        assert_eq!(decibels(1.0).0, 0.0);
-        assert!((decibels(0.5).0 + 6.0206).abs() < 1e-3);
-        assert_eq!(decibels(0.0), Decibels::SILENCE);
-    }
-
-    #[test]
-    fn vorbis_channel_count() {
-        let mut b = b"OggS\0\x02xxxxxxxxxxxxxxxxxxxxx\x01vorbis\0\0\0\0\x01\x44\xac".to_vec();
-        assert_eq!(vorbis_channels(&b), Some(1));
-        let i = b.len() - 3;
-        b[i] = 2;
-        assert_eq!(vorbis_channels(&b), Some(2));
-        assert_eq!(vorbis_channels(b"nothing"), None);
-    }
-
     /// The user's `resources/` when present (D8): the pools install, and the
     /// names the game uses resolve.
     #[test]
@@ -1474,8 +1079,5 @@ mod tests {
         assert_eq!(m.sound_pool_sounds.variants("step.grass").len(), 8);
         assert_eq!(m.sound_pool_streaming.variants("13").len(), 2);
         assert!(m.sound_pool_music.number_of_sound_pool_entries > 0);
-        // a click decodes
-        let e = m.sound_pool_sounds.variants("random.click")[0].clone();
-        assert!(decode_file(&res, &e).is_ok());
     }
 }

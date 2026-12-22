@@ -4,16 +4,13 @@
 //! the setup page comes first. Start-up errors and panics are shown on the
 //! page. Worlds and settings are kept by
 //! [`mc_client::platform::web_storage`], for one tab at a time.
-//!
-//! For now the stored sounds are not played.
 
 mod setup;
 
 use bevy::app::PanicHandlerPlugin;
 use bevy::prelude::*;
 use mc_client::app::ScreenKind;
-use mc_client::assets::ResourcesDir;
-use mc_client::platform::web_storage;
+use mc_client::platform::{page_parameter, web_storage};
 use mc_client::{ClientConfig, Game, StartAction};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -68,7 +65,7 @@ async fn start() -> Result<(), String> {
         );
     }
     let jar = match setup::installed_jar().await? {
-        Some(jar) if !setup_wanted() => jar,
+        Some(jar) if !page_parameter("setup") => jar,
         jar => {
             show_status("");
             setup::run(jar).await;
@@ -80,8 +77,11 @@ async fn start() -> Result<(), String> {
     web_storage::start_storage()
         .await
         .map_err(|e| format!("Your worlds cannot be read: {e}\n\nReload the page to try again."))?;
-    let config = ClientConfig::from_memory(jar, ResourcesDir::default(), StartAction::Title)
-        .map_err(|e| e.to_string())?;
+    let sounds = setup::installed_sounds()
+        .await
+        .map_err(|e| format!("The sounds cannot be read: {e}\n\nReload the page to try again."))?;
+    let config =
+        ClientConfig::from_memory(jar, sounds, StartAction::Title).map_err(|e| e.to_string())?;
     show_status("");
     crate::app(
         config,
@@ -97,13 +97,6 @@ async fn start() -> Result<(), String> {
     .add_systems(Update, update_setup_link)
     .run();
     Ok(())
-}
-
-/// Whether the address asks for the setup page (`?setup`).
-fn setup_wanted() -> bool {
-    web_sys::window()
-        .and_then(|w| w.location().search().ok())
-        .is_some_and(|s| s.trim_start_matches('?').split('&').any(|p| p == "setup"))
 }
 
 /// Shows "Replace game files" on the main menu only: other screens have

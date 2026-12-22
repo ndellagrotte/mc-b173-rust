@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 4 done, 2026-12-22. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 5 done, 2026-12-22; nobody has listened to Phase 5 yet. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -183,6 +183,18 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 
 **Exit:** the sound rows of `PARITY_CHECKLIST.md` pass. Effects do not crackle while chunks load; if they do, that feeds Phase 6, because kira mixes on the main thread here.
 
+**Results (2026-12-22)**
+
+- **Pass**, in headless Firefox 162 on the dev machine, by logs and recordings of the output. **Nobody has listened yet.**
+- **Changed from item 1:** effects do not go through kira in the browser, but through Web Audio nodes, like the music. Kira was tried first. It stayed silent after the first click, because its audio context cannot be reached to start it. With that forced, 27 of 338 buffers (8%) came too late while walking into new terrain, by up to 229 ms: it has to deliver every 43 ms from the main thread. The browser now decodes and mixes on its own threads, so Phase 6 has nothing to do for sound. The native client still uses kira.
+- **No crackling:** music recorded while new terrain was generated, with 29 of 433 frames longer than 45 ms, has no gap in it (longest silence 0.19 ms).
+- **Against native:** 18 of the 33 sound stations of `PARITY_CHECKLIST.md` §6, with the same worlds and inputs, log the same sounds, volumes, ranges and pitches in both clients. The other 15 were not run; the code that decides is shared. `?sound-log` in the address logs to the browser's console.
+- **Music and records:** all 26 playable files play; `where are we now.mus` fails, as in vanilla. A record is panned by kira's law (measured), starts and stops with the jukebox; music goes on in the pause menu, follows its slider, stops at OFF, and the next track comes when the game has counted down.
+- **First click:** there is no "Play" button on a second visit, so the first click or key anywhere starts the sound. Until then effects are dropped and music waits.
+- **Loading:** the 299 effects are read side by side in about 0.16 seconds at start. Each is decoded at its first play, which takes 10-50 ms; all of them decoded would take 76 MB. `portal.travel` is decoded when `portal.trigger` plays, so that it starts before the world change.
+- **Where things are:** `sound/web_output.rs` and `web_output.js`; the native half moved to `sound/kira_output.rs` and `music.rs`, which Phase 7 can delete together with the `kira` dependencies.
+- **Not checked:** Chrome and Safari (Safari must be able to play OGG Vorbis), a machine without an audio device, and music while the tab is hidden, which goes on as in a native window without the focus.
+
 ### Phase 6: Performance and size
 
 1. **Measure first** with the scenarios in `PERF.md` §2.2, using the in-game `perf` counters.
@@ -206,7 +218,7 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 2. Walk `PARITY_CHECKLIST.md` in the browser and write `docs/GATEW_REVIEW.md`. Cover Chrome, Safari 26+ and Firefox where WebGPU ships.
 3. **Owner approves Gate W.** Tag the last native commit `native-final`.
 4. Then remove, in one reviewable commit each:
-   - `FsStorage`, the Prism lookup in `paths.rs`, the command line, the native `platform` and music code;
+   - `FsStorage`, the Prism lookup in `paths.rs`, the command line, the native `platform` and sound output (`kira_output.rs`, `music.rs`);
    - `tools/portable/`, `build/macos`, `build/windows`, `mc-app/build.rs`;
    - native jobs in `release.yaml`, and the Windows and macOS runners in `ci.yml`.
 5. Keep `mc-client` compiling on the host so its unit tests still run, using `MemoryStorage` in place of `TempDir`.

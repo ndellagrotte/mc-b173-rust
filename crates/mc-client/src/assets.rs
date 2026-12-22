@@ -236,7 +236,8 @@ pub struct Lang(pub StringTranslate);
 /// deferred (D2); the directory is the user's.
 ///
 /// The files are read from the directory, or from memory where there is no
-/// file system (the browser, docs/WEB_PORT_PLAN.md). The default is empty.
+/// file system (the browser, docs/WEB_PORT_PLAN.md). There, music and records
+/// are only named: they are too large to be held. The default is empty.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct ResourcesDir {
     source: ResourcesSource,
@@ -246,13 +247,13 @@ pub struct ResourcesDir {
 enum ResourcesSource {
     /// The directory.
     Dir(PathBuf),
-    /// Every file, by resource name.
-    Memory(Arc<BTreeMap<String, Vec<u8>>>),
+    /// Every file, by resource name; `None` for one that is only named.
+    Memory(Arc<BTreeMap<String, Option<Vec<u8>>>>),
 }
 
 impl Default for ResourcesDir {
     fn default() -> Self {
-        Self::from_files(BTreeMap::new())
+        Self::from_files(BTreeMap::new(), [])
     }
 }
 
@@ -271,10 +272,16 @@ impl ResourcesDir {
     }
 
     /// A directory held in memory: its files by resource name
-    /// (`"newsound/random/click.ogg"`).
-    pub fn from_files(files: BTreeMap<String, Vec<u8>>) -> Self {
+    /// (`"newsound/random/click.ogg"`), and the names of files that are kept
+    /// elsewhere. Those are listed but cannot be [read](Self::read).
+    pub fn from_files(
+        files: BTreeMap<String, Vec<u8>>,
+        elsewhere: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let files = files.into_iter().map(|(name, bytes)| (name, Some(bytes)));
+        let elsewhere = elsewhere.into_iter().map(|name| (name, None));
         ResourcesDir {
-            source: ResourcesSource::Memory(Arc::new(files)),
+            source: ResourcesSource::Memory(Arc::new(elsewhere.chain(files).collect())),
         }
     }
 
@@ -302,6 +309,7 @@ impl ResourcesDir {
             ResourcesSource::Memory(files) => files
                 .get(name)
                 .cloned()
+                .flatten()
                 .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
         }
     }
@@ -404,7 +412,7 @@ mod tests {
         }
         for r in [
             ResourcesDir::open(&d.0).unwrap(),
-            ResourcesDir::from_files(files),
+            ResourcesDir::from_files(files, []),
         ] {
             assert_eq!(r.list(), names);
             assert_eq!(r.read(names[0]).unwrap(), names[0].as_bytes());

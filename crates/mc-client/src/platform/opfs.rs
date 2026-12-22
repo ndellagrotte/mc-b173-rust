@@ -1,8 +1,10 @@
 //! Files in the browser's private file system (OPFS, docs/WEB_PORT_PLAN.md
 //! W6), by `/`-separated path from its root. Errors are texts for the player.
 
+use std::collections::BTreeMap;
+
 use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, future_to_promise};
 use web_sys::{
     DomException, File, FileSystemDirectoryHandle, FileSystemFileHandle,
     FileSystemGetDirectoryOptions, FileSystemGetFileOptions, FileSystemHandle,
@@ -13,13 +15,41 @@ use super::js_message;
 
 /// The bytes of the file at `path`; `None` when there is none.
 pub async fn read(path: &str) -> Result<Option<Vec<u8>>, String> {
-    let r = async {
-        let (dir, name) = parent(path, false).await?;
-        let handle = JsFuture::from(dir.get_file_handle(name)).await?;
-        let file = JsFuture::from(handle.unchecked_into::<FileSystemFileHandle>().get_file());
-        read_file(&file.await?.unchecked_into()).await
-    };
-    found(r.await)
+    found(async { read_file(&open(path).await?).await }.await)
+}
+
+/// The files at `paths` with their bytes, read side by side; without those
+/// that are not there.
+pub async fn read_all(paths: Vec<String>) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    // The JavaScript side keeps the bytes until all are there.
+    let reads = js_sys::Array::new();
+    for path in &paths {
+        let path = path.clone();
+        reads.push(&future_to_promise(async move {
+            match found(open(&path).await)? {
+                Some(file) => JsFuture::from(file.array_buffer()).await,
+                None => Ok(JsValue::NULL),
+            }
+        }));
+    }
+    let read = JsFuture::from(js_sys::Promise::all(&reads))
+        .await
+        .map_err(js_message)?;
+    let read: js_sys::Array = read.unchecked_into();
+    Ok(paths
+        .into_iter()
+        .zip(read.iter())
+        .filter(|(_, buffer)| !buffer.is_null())
+        .map(|(path, buffer)| (path, js_sys::Uint8Array::new(&buffer).to_vec()))
+        .collect())
+}
+
+/// The file at `path`, not read yet.
+pub async fn open(path: &str) -> Result<File, JsValue> {
+    let (dir, name) = parent(path, false).await?;
+    let handle = JsFuture::from(dir.get_file_handle(name)).await?;
+    let file = JsFuture::from(handle.unchecked_into::<FileSystemFileHandle>().get_file());
+    Ok(file.await?.unchecked_into())
 }
 
 /// The bytes of a file handle's or a file picker's `file`.

@@ -3,7 +3,7 @@
 //! browser's private file system:
 //!
 //! - `game/client.jar`: the client jar, from Mojang or the player;
-//! - `game/resources/<name>`: the sounds and music
+//! - `game/resources/<name>` ([`RESOURCES`]): the sounds and music
 //!   ([`mc_client::instance_zip::InstanceFiles::sounds`]; the `.mus` files
 //!   are decoded already), if the player gave any;
 //! - `game/version`: [`VERSION`]. Written last and removed first, so files
@@ -12,9 +12,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use mc_client::assets::{ResourcesDir, SoundPoolKind};
 use mc_client::instance_zip::{InstanceFiles, read_instance_zip};
 use mc_client::platform::web_storage::{flush_storage, start_storage};
-use mc_client::platform::{MAX_ZIP, delete_world, import_world_files, js_message, opfs};
+use mc_client::platform::{MAX_ZIP, RESOURCES, delete_world, import_world_files, js_message, opfs};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -32,7 +33,6 @@ const MARKER: &str = "game/version";
 /// The marker's content: the layout described above.
 const VERSION: &[u8] = b"1";
 const JAR: &str = "game/client.jar";
-const RESOURCES: &str = "game/resources";
 
 #[wasm_bindgen(module = "/src/web/setup.js")]
 extern "C" {
@@ -62,6 +62,28 @@ pub async fn installed_jar() -> Result<Option<Vec<u8>>, String> {
         Some(jar) if sha1(&jar).await? == JAR_SHA1 => Ok(Some(jar)),
         _ => Ok(None),
     }
+}
+
+/// The stored sounds: the effects in memory, music and records by name only
+/// (they are played from their files).
+pub async fn installed_sounds() -> Result<ResourcesDir, String> {
+    let (effects, tracks): (Vec<String>, Vec<String>) = opfs::list_files(RESOURCES)
+        .await?
+        .into_iter()
+        .partition(|name| {
+            matches!(
+                ResourcesDir::install_resource_kind(name),
+                Some((SoundPoolKind::Sound, _))
+            )
+        });
+    let root = format!("{RESOURCES}/");
+    let effects = effects.iter().map(|name| root.clone() + name).collect();
+    let files = opfs::read_all(effects)
+        .await?
+        .into_iter()
+        .map(|(path, bytes)| (path[root.len()..].to_string(), bytes))
+        .collect();
+    Ok(ResourcesDir::from_files(files, tracks))
 }
 
 /// Shows the setup page until the game files are stored. `jar` is the

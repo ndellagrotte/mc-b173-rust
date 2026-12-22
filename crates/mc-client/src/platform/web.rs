@@ -49,6 +49,11 @@ pub const WORLDS_AS_ZIPS: bool = true;
 /// to. Vanilla left it out in its browser applet.
 pub const HIDE_QUIT_BUTTON: bool = true;
 
+/// Where the first-run setup keeps the files of `resources/`, by resource name,
+/// in the browser's private file system ([`opfs`]). The records among them are
+/// decoded already ([`crate::instance_zip`]).
+pub const RESOURCES: &str = "game/resources";
+
 /// The largest zip read: it is held in memory.
 pub const MAX_ZIP: f64 = (1u32 << 30) as f64;
 
@@ -194,4 +199,17 @@ pub fn limit_frame_rate(settings: &mut WinitSettings, limited: bool, _sleep_ms: 
         settings.focused_mode = always;
         settings.unfocused_mode = always;
     }
+}
+
+/// Whether the page's address has the parameter `name` (`?name`, `?a&name`).
+pub fn page_parameter(name: &str) -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .is_some_and(|s| s.trim_start_matches('?').split('&').any(|p| p == name))
+}
+
+/// Whether every sound decision is to be logged, to the browser's console:
+/// `?sound-log` in the address.
+pub fn sound_log_wanted() -> bool {
+    page_parameter("sound-log")
 }

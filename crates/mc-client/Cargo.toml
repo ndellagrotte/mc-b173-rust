@@ -10,11 +10,6 @@ description = "Bevy client for the Beta 1.7.3 rewrite: window, input, rendering,
 mc-core = { path = "../mc-core" }
 mc-sim = { path = "../mc-sim" }
 bevy.workspace = true
-bevy_kira_audio.workspace = true
-# Streaming playback of music and records (WP-3.8, sound::music):
-# bevy_kira_audio plays only fully decoded sounds. The same kira as
-# bevy_kira_audio's (0.12, `cpal`; its `ogg` feature unifies in).
-kira = { version = "0.12.1", default-features = false, features = ["cpal"] }
 bevy_asset_loader.workspace = true
 # PNG decoding of the jar's textures (D8: read at runtime, never embedded).
 image = { workspace = true, features = ["png"] }
@@ -29,6 +24,14 @@ blake3.workspace = true
 # The clocks: `std::time` on native targets, `performance.now()` and
 # `Date.now()` in a browser, where std's panic (docs/WEB_PORT_PLAN.md).
 web-time = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The native client's sound (sound::kira_output); a browser has Web Audio.
+bevy_kira_audio.workspace = true
+# Streaming playback of music and records (WP-3.8, sound::music):
+# bevy_kira_audio plays only fully decoded sounds. The same kira as
+# bevy_kira_audio's (0.12, `cpal`; its `ogg` feature unifies in).
+kira = { version = "0.12.1", default-features = false, features = ["cpal"] }
 
 [target.'cfg(unix)'.dependencies]
 # `localtime_r` for the screenshot file name (ScreenShotHelper's local-time
@@ -54,6 +57,7 @@ web-sys = { version = "0.3", features = [
     "FileSystemRemoveOptions",
     "FileSystemWritableFileStream",
     "HtmlAnchorElement",
+    "Location",
     "Navigator",
     "StorageManager",
     "Url",
