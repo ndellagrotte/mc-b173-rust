@@ -36,8 +36,8 @@ cargo clippy --workspace --all-targets --all-features -- -Dwarnings
 ```
 
 - **This project ships no Mojang assets.** The player's browser downloads the client
-  jar from Mojang and plays the sounds from Mojang's server, or takes them from a
-  zipped Prism Launcher `b1.7.3` instance.
+  jar and the sounds from Mojang's servers, or takes the sounds from a zipped Prism
+  Launcher `b1.7.3` instance.
 - The Java oracle that generates the golden fixtures needs a JDK, 21 or newer, and
   the read-only reference tree under `.reference/` (`docs/REFERENCES.md`). It is
   git-ignored and never committed. The tests do not need it.

@@ -37,6 +37,9 @@ pub mod mus;
 mod output;
 pub mod pool;
 
+#[cfg(target_arch = "wasm32")]
+pub use output::{clear_kept_sounds, download_effects, open_kept_sounds};
+
 /// The host's stand-in: silence.
 #[cfg(not(target_arch = "wasm32"))]
 mod output {

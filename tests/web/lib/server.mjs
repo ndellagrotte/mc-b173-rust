@@ -89,13 +89,15 @@ async function mojangIndex() {
 /**
  * Stands in for Mojang's server of sounds: whatever is asked for is the same
  * short tone. It has an origin of its own and, like the real one, does not
- * let pages read its files. `state.status` other than 200 makes it fail.
+ * let pages read its files. `state.status` other than 200 makes it fail;
+ * `state.hold(path)` may give a promise to wait for.
  */
 export async function serveSounds() {
-  const state = { status: 200, requests: [] };
+  const state = { status: 200, requests: [], hold: null };
   const tone = wav(0.3);
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     state.requests.push(request.url);
+    await state.hold?.(request.url);
     const ok = state.status === 200;
     response.writeHead(state.status, { "content-type": ok ? "audio/wav" : "text/plain", "cache-control": "no-store" });
     response.end(ok ? tone : "");

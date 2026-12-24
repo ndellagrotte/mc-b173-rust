@@ -3,8 +3,8 @@
 `mc_b173` is a Rust rewrite of Minecraft Beta 1.7.3 that runs in a web page:
 **https://ndellagrotte.github.io/mc_b1.7.3-rust-rewrite/**
 
-**It contains nothing of Mojang's.** Your browser gets the textures, sounds and
-music from Mojang's own servers.
+**It contains nothing of Mojang's.** Your browser downloads the textures, sounds
+and music from Mojang's own servers and keeps them for itself.
 
 ## 1. What you need
 
@@ -18,15 +18,13 @@ music from Mojang's own servers.
 
   Chrome on Linux may need Vulkan and WebGPU switched on in `chrome://flags`.
   The page says so when WebGPU is missing. Windows has not been tested.
-- A connection, for the sounds. Only with sounds of your own (below) can you play
-  without one.
 
 ## 2. The first visit
 
 Press "Play". The page downloads the client jar, with the textures, from Mojang and
 checks it. If that fails, it asks you for the file: in Prism Launcher's folder it is
-`libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar`. The sounds and
-the music are played from Mojang's server when they are needed.
+`libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar`. Then it
+downloads the sounds; the music follows while you play. All of this happens once.
 
 After that the page goes straight to the title screen. "Replace game files", or
 `?setup` at the end of the address, brings the setup back. It does not touch your
@@ -34,11 +32,10 @@ worlds.
 
 ### With the sounds of your own copy
 
-A page can play the files on Mojang's server but not work on them, so you do not
+A page can play the files from Mojang's server but not work on them, so you do not
 hear whether a sound is to your left or right. With the files of your own
-[Prism Launcher](https://prismlauncher.org/) instance you do, and you can play
-without a connection. On the setup page, open "Use the sounds of your own copy
-instead":
+[Prism Launcher](https://prismlauncher.org/) instance you do. On the setup page,
+open "Use the sounds of your own copy instead":
 
 1. Download `b1.7.3.zip` from the page and add it in Prism (*Add Instance →
    Import*). It is an empty instance of Minecraft b1.7.3: two config files.

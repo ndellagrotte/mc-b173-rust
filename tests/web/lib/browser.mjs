@@ -93,24 +93,28 @@ export async function until(what, name, timeout = 30_000, step = 100) {
 
 /** Runs in the page before anything of the game's does. */
 function preload(origin, sounds) {
+  const mojang = "https://resources.download.minecraft.net";
   // Mojang's servers, without asking them every time.
   const fetch = window.fetch.bind(window);
   window.fetch = (what, options) => {
     const url = String(what?.url ?? what);
     if (url.startsWith("https://launcher.mojang.com/")) what = `${origin}/__test/client.jar`;
     if (url.startsWith("https://launchermeta.mojang.com/")) what = `${origin}/__test/index.json`;
+    if (sounds && url.startsWith(mojang)) what = url.replace(mojang, sounds);
     return fetch(what, options);
   };
-  // What becomes of the sounds that are played from there: [event, address].
+  // What becomes of the sounds that come from there: [event, SHA-1, whether it
+  // was played from this browser's cache].
   window.mcRemote = [];
   const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
   Object.defineProperty(HTMLMediaElement.prototype, "src", {
     ...src,
     set(url) {
-      const mojang = "https://resources.download.minecraft.net";
-      if (url.startsWith(mojang)) {
+      const hash = /\/([0-9a-f]{40})$/.exec(url)?.[1];
+      if (hash) {
+        const kept = !url.startsWith(mojang);
         for (const event of ["playing", "ended"]) {
-          this.addEventListener(event, () => window.mcRemote.push([event, url]));
+          this.addEventListener(event, () => window.mcRemote.push([event, hash, kept]));
         }
         if (sounds) url = url.replace(mojang, sounds);
       }
