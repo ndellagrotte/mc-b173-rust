@@ -128,6 +128,46 @@ jobs:
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --dir ${{ github.workspace }}
         run: cargo test --no-fail-fast --target wasm32-wasip1 -p mc-core -p mc-nbt -p mc-sim -p mc-golden
+  web-page:
+    # docs/WEB_PORT_PLAN.md Phase 7: builds the page as it is published, checks
+    # what it says when something is wrong (tests/web), and keeps it as an
+    # artifact to try. The tests of the game itself need Mojang's files, so they
+    # run only on a developer's machine.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ubuntu-latest-cargo-web-page-${{ hashFiles('**/Cargo.toml') }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.3
+      - name: Build the page
+        run: trunk build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-page
+          path: dist/web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test the page in Chromium, with its software WebGPU
+        working-directory: tests/web
+        env:
+          MC_BROWSERS: chromium
+          MC_CHROMIUM: /usr/bin/google-chrome
+          MC_CHROMIUM_ARGS: --no-sandbox --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader
+        run: |
+          npm ci
+          npm run test:page
   golden-regen:
     # Manual only. Regenerates golden fixtures from the Java oracle (PLAN_v4 §4.1).
     # Needs the git-ignored reference tree, so it only does real work on a

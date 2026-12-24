@@ -1,0 +1,16 @@
+{
+  "name": "mc-b173-web-tests",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests of the game and the comparison with other clients (README.md)",
+  "scripts": {
+    "test": "node --test --test-concurrency=2 test/",
+    "test:page": "node --test test/page.test.mjs",
+    "compare": "node compare.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "pngjs": "^7.0.0",
+    "puppeteer-core": "^26.3.0"
+  }
+}
