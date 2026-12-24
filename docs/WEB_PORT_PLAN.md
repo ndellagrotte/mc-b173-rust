@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 6 done, 2026-12-23; nobody has listened to Phase 5 yet. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 6 done, 2026-12-23. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -185,7 +185,7 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 
 **Results (2026-12-22)**
 
-- **Pass**, in headless Firefox 162 on the dev machine, by logs and recordings of the output. **Nobody has listened yet.**
+- **Pass**, in headless Firefox 162 on the dev machine, by logs and recordings of the output; and by ear, by the owner (2026-12-23), who found that everything works.
 - **Changed from item 1:** effects do not go through kira in the browser, but through Web Audio nodes, like the music. Kira was tried first. It stayed silent after the first click, because its audio context cannot be reached to start it. With that forced, 27 of 338 buffers (8%) came too late while walking into new terrain, by up to 229 ms: it has to deliver every 43 ms from the main thread. The browser now decodes and mixes on its own threads, so Phase 6 has nothing to do for sound. The native client still uses kira.
 - **No crackling:** music recorded while new terrain was generated, with 29 of 433 frames longer than 45 ms, has no gap in it (longest silence 0.19 ms).
 - **Against native:** 18 of the 33 sound stations of `PARITY_CHECKLIST.md` §6, with the same worlds and inputs, log the same sounds, volumes, ranges and pitches in both clients. The other 15 were not run; the code that decides is shared. `?sound-log` in the address logs to the browser's console.
