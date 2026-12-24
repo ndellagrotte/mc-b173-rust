@@ -55,7 +55,7 @@ const smooth = (param, value) => param.setTargetAtTime(value, context.currentTim
 // Connects `source` to the output at the sound's gain, and at its pan if it is
 // mono. Returns what changes them, and what disconnects it.
 function connect(source, mono, sound) {
-  // The native client's law (kira's `Frame::panned`): 1 on both sides in the
+  // The law of kira, which the native client used (its `Frame::panned`): 1 on both sides in the
   // middle, and the same power everywhere.
   const values = mono
     ? () => [sound.gain * Math.sqrt(1 - sound.pan), sound.gain * Math.sqrt(1 + sound.pan)]

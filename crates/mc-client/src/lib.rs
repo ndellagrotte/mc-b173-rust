@@ -185,7 +185,7 @@ impl Plugin for ClientPlugin {
             );
         // WP-3.4: sky, clouds, weather, fog, selection box.
         app.add_plugins(sky::SkyPlugin);
-        // WP-3.8: SoundManager on bevy_kira_audio.
+        // WP-3.8: SoundManager.
         app.add_plugins(sound::SoundPlugin);
         // WP-3.3a: the terrain (RenderBlocks, WorldRenderer, RenderGlobal).
         app.add_plugins(terrain::TerrainPlugin);

@@ -26,12 +26,6 @@ web-time = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy = { workspace = true, features = ["multi_threaded", "system_clipboard", "wayland", "x11"] }
-# The native client's sound (sound::kira_output); a browser has Web Audio.
-bevy_kira_audio.workspace = true
-# Streaming playback of music and records (WP-3.8, sound::music):
-# bevy_kira_audio plays only fully decoded sounds. The same kira as
-# bevy_kira_audio's (0.12, `cpal`; its `ogg` feature unifies in).
-kira = { version = "0.12.1", default-features = false, features = ["cpal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The browser half of `platform`: `Date`, downloads, the private file system.

@@ -2,9 +2,8 @@
 //! its three `SoundPool`s ([`pool`]), `CodecMus` ([`mus`]), the sound half
 //! of `RenderGlobal.playAuxSFX` ([`aux_sfx`]) and of `RenderGlobal.playSound`
 //! / `playRecord`, through a model of the paulscode library vanilla used
-//! ([`library`]). Its commands are carried out by `output`: `kira_output`
-//! (`bevy_kira_audio`) in the native client, `web_output` (Web Audio) in a
-//! browser.
+//! ([`library`]). Its commands are carried out by `output`, which is Web Audio
+//! (`web_output`). On the host, for the unit tests, nothing carries them out.
 //!
 //! Inputs, each frame after [`crate::GameFrameSet`]:
 //! - [`ClientEvent::Settings`]`(SoundOptionsChanged)` →
@@ -23,8 +22,7 @@
 //! `RenderGlobal.playRecord`'s other half, `ingameGUI.setRecordPlayingMessage`,
 //! is published as [`RecordPlayingMessage`] for the HUD (WP-3.6).
 //!
-//! Dev aid: with `MC_SOUND_LOG=1` in the environment, or `?sound-log` in the
-//! page's address, every play decision is logged at info level (`sound: ...`),
+//! Dev aid: with `?sound-log` in the page's address, every play decision is logged at info level (`sound: ...`),
 //! as are the misses.
 //!
 //! Statics: `SoundManager.sndSystem` and `loaded` are static in Java, so they
@@ -32,20 +30,25 @@
 //! [`SoundManager::force_reload`] carries over.
 
 pub mod aux_sfx;
-#[cfg(not(target_arch = "wasm32"))]
-mod kira_output;
 pub mod library;
 pub mod mus;
-#[cfg(not(target_arch = "wasm32"))]
-mod music;
+#[cfg(target_arch = "wasm32")]
+#[path = "web_output.rs"]
+mod output;
 pub mod pool;
-#[cfg(target_arch = "wasm32")]
-mod web_output;
 
+/// The host's stand-in: silence.
 #[cfg(not(target_arch = "wasm32"))]
-use kira_output as output;
-#[cfg(target_arch = "wasm32")]
-use web_output as output;
+mod output {
+    use bevy::ecs::system::RunSystemError;
+    use bevy::prelude::*;
+
+    pub(super) fn build(_app: &mut App) {}
+
+    pub(super) fn play_now(_bw: &mut World) -> Result<(), RunSystemError> {
+        Ok(())
+    }
+}
 
 use bevy::prelude::*;
 use mc_core::JavaRandom;
@@ -192,7 +195,7 @@ impl SoundManager {
         host.set_volumes(0.0, 0.0);
         host.save_options();
         // SoundSystemConfig.addLibrary / setCodec("ogg"|"mus"|"wav"):
-        // kira decodes OGG; .mus goes through `mus::decode_mus` first.
+        // the browser decodes OGG; .mus goes through `mus::decode_mus` first.
         self.snd_system = Some(SoundLibrary::new());
         host.set_volumes(var1, var2);
         host.save_options();

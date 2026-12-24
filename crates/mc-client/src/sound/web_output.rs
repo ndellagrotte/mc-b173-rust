@@ -1,4 +1,4 @@
-//! The browser client's output: [`library`](super::library)'s commands into
+//! The output: [`library`](super::library)'s commands into
 //! Web Audio (docs/WEB_PORT_PLAN.md Phase 5), by `web_output.js`. The effects'
 //! files are in memory; music and records are played from their files in the
 //! browser's private file system ([`RESOURCES`]).

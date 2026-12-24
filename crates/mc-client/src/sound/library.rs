@@ -2,8 +2,8 @@
 //! `SoundSystem` + `LibraryLWJGLOpenAL` (library code bundled in
 //! `minecraft.jar`, not in the spec tree) do with the calls
 //! `SoundManager` makes, as far as it is audible. Pure state; the Bevy side
-//! ([`super::KiraBackend`]) turns its [`Command`]s into `bevy_kira_audio`
-//! plays and per-frame volume/panning updates.
+//! (`output` in [`super`]) turns its [`Command`]s into plays and per-frame
+//! volume/panning updates.
 //!
 //! Behaviour reproduced (read from the library's bytecode, so it is
 //! described, not cited):
@@ -23,7 +23,7 @@
 //! - **Panning.** Sources are positioned in world coordinates (never
 //!   listener-relative), and OpenAL pans a mono sound by its direction from
 //!   the listener; stereo sounds are not spatialised. The approximation:
-//!   kira panning = the cosine between the direction to the source and the
+//!   panning = the cosine between the direction to the source and the
 //!   listener's right vector (`at × up`), applied only to mono sounds (the
 //!   backend knows the channel count).
 //!
@@ -33,8 +33,7 @@
 //!   is inaudible for them; `portal.trigger`/`portal.travel` are affected).
 //!
 //! Not reproduced: paulscode's channel limits (28 normal + 4 streaming
-//! channels, the oldest non-priority source culled when full; kira plays up
-//! to 128 sounds) and OpenAL Soft's exact pan law.
+//! channels, the oldest non-priority source culled when full) and OpenAL Soft's exact pan law.
 
 use std::collections::BTreeMap;
 

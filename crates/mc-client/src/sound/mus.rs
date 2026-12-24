@@ -2,7 +2,7 @@
 //! `.mus` files of `resources/streaming/` are OGG Vorbis streams XORed with a
 //! key stream seeded by the file name's `String.hashCode()`. `CodecMus` is
 //! paulscode's `CodecJOrbis` reading through `MusInputStream`; here the
-//! whole file is decoded to plain OGG bytes before kira sees it.
+//! whole file is decoded to plain OGG bytes before the browser sees it.
 
 use crate::jfmt::string_hash_code;
 
