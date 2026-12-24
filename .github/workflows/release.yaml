@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The toolchain that rust-toolchain.toml names.
-      - run: rustup show
+      - run: rustup toolchain install
       - uses: taiki-e/install-action@v2
         with:
           tool: trunk@0.22.3
