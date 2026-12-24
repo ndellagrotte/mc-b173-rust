@@ -27,6 +27,13 @@ use crate::world_zip::{export_world_zip, read_world_zip};
 extern "C" {
     async fn pick_file(accept: &str) -> JsValue;
     fn limit_frames(rate: u32);
+    fn script_output(path: &str, bytes: &[u8]);
+    /// The JSON text of `window.mcScript`, which only a test can set
+    /// (`page.js`): a script ([`crate::script`]) with what native takes from
+    /// its command line.
+    pub fn page_script() -> Option<String>;
+    /// Tells the test that the script is through.
+    pub fn script_done();
 }
 
 /// The game's storage: the browser's private file system. The page has
@@ -139,6 +146,13 @@ pub fn save_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     download(&name, bytes).map_err(|e| format!("cannot download {name}: {e:?}"))
+}
+
+/// Keeps an output of the scripted-input mode ([`crate::script`]) for the
+/// test that drives the page.
+pub fn save_output(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    script_output(&path.to_string_lossy(), bytes);
+    Ok(())
 }
 
 /// A JavaScript exception's text.

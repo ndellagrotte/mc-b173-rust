@@ -1328,6 +1328,14 @@ Example (put screenshots and dumps under `build/screens/`, which git ignores):
 cargo run -p mc-app -- --data-dir /tmp/mcdata --world smoke --seed 123 --script a.json
 ```
 
+**In a browser** there is no command line. The test that drives the page
+(`tests/web`) sets `window.mcScript` before the page loads: the same object,
+which may also have `world`, `seed` and `username`. What the script writes is
+kept in `window.mcScriptOutput.files` (a `Map` from path to bytes), and
+`window.mcScriptOutput.done` becomes true after the last action. An address
+cannot carry a script, so no link can play with a visitor's worlds. End such a
+script without `quit`: the page stays as it is. `export_world` downloads its zip.
+
 ## Wave F fixes (WP-4.9)
 
 The client half of docs/PARITY_CHECKLIST.md §2, each checked against the

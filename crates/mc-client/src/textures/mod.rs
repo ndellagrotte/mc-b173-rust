@@ -901,18 +901,17 @@ pub fn dump_texture(world: &mut World, name: &str, path: &Path) -> Result<(), St
                 .ok_or_else(|| format!("no texture {name}"))
         })
     })?;
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
-    image::save_buffer_with_format(
-        path,
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut png,
         &rgba,
         w,
         h,
         image::ColorType::Rgba8,
         image::ImageFormat::Png,
     )
-    .map_err(|e| format!("{}: {e}", path.display()))
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::platform::save_output(path, png.get_ref())
 }
 
 #[cfg(test)]

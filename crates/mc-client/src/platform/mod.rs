@@ -1,8 +1,8 @@
 //! What differs between the native client and the browser one
 //! (docs/WEB_PORT_PLAN.md): the storage behind the data directory, worlds
 //! taken from and handed to the player, other files for them, the local time
-//! zone, the frame-rate limit's wait, the mouse capture, the full screen and
-//! the clipboard. [`native`] and [`web`] have the same functions; this module
+//! zone, the frame-rate limit's wait, the mouse capture, the full screen, the
+//! clipboard and what a script writes. [`native`] and [`web`] have the same functions; this module
 //! re-exports the target's. `opfs`, the browser's file system, `web_storage`,
 //! the saves in it, and `web_input` are for the browser only.
 //!

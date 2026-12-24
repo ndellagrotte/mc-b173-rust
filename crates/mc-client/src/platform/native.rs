@@ -107,6 +107,18 @@ pub fn save_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
+/// Keeps an output of the scripted-input mode ([`crate::script`]): the file
+/// `path`, with its directories.
+pub fn save_output(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        create_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    save_file(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Nothing: a script ends with `quit`.
+pub fn script_done() {}
+
 /// The local time of `millis` since the epoch (`new Date()` formatted in
 /// the default time zone). Uses `localtime_r` on Unix; elsewhere UTC.
 pub fn local_time(millis: i64) -> LocalTime {

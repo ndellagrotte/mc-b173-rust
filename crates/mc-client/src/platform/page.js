@@ -122,6 +122,28 @@ export function pick_file(accept) {
   });
 }
 
+// ---- scripts ----------------------------------------------------------------
+//
+// The browser tests (tests/web) set window.mcScript before the page loads: a
+// script (crates/mc-client/README.md) that may also have `world`, `seed` and
+// `username`. The address cannot carry one: a link could then play with a
+// visitor's worlds. What the script writes is kept in window.mcScriptOutput.
+
+export function page_script() {
+  if (!window.mcScript) return undefined;
+  window.mcScriptOutput = { files: new Map(), done: false };
+  return JSON.stringify(window.mcScript);
+}
+
+export function script_output(path, bytes) {
+  // A copy: `bytes` is a view of the game's memory.
+  window.mcScriptOutput.files.set(path, bytes.slice());
+}
+
+export function script_done() {
+  window.mcScriptOutput.done = true;
+}
+
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

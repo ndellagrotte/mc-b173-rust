@@ -104,13 +104,15 @@ impl PendingScreenshots {
     }
 }
 
-/// Captures the primary window into the PNG at `path` (parent directories
-/// created; a download in a browser, [`platform::save_file`]), counting it
-/// in `pending` until written.
-pub fn take_screenshot(commands: &mut Commands, pending: &PendingScreenshots, path: PathBuf) {
-    if let Some(d) = path.parent() {
-        let _ = platform::create_dir(d);
-    }
+/// Captures the primary window into a PNG and gives it to `save` with `path`
+/// ([`platform::save_file`] for the player, [`platform::save_output`] for a
+/// script), counting it in `pending` until then.
+pub fn take_screenshot(
+    commands: &mut Commands,
+    pending: &PendingScreenshots,
+    path: PathBuf,
+    save: fn(&Path, &[u8]) -> Result<(), String>,
+) {
     let counter = pending.0.clone();
     counter.fetch_add(1, Ordering::SeqCst);
     commands.spawn(Screenshot::primary_window()).observe(
@@ -124,7 +126,7 @@ pub fn take_screenshot(commands: &mut Commands, pending: &PendingScreenshots, pa
                     let saved = rgb
                         .write_to(&mut png, image::ImageFormat::Png)
                         .map_err(|e| e.to_string())
-                        .and_then(|()| platform::save_file(&path, png.get_ref()));
+                        .and_then(|()| save(&path, png.get_ref()));
                     match saved {
                         Ok(()) => info!("Saved screenshot as {}", path.display()),
                         Err(e) => error!("Failed to save: {e}"),
@@ -157,7 +159,7 @@ pub fn save_screenshot(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    take_screenshot(commands, pending, var5);
+    take_screenshot(commands, pending, var5, platform::save_file);
     format!("Saved screenshot as {name}")
 }
 

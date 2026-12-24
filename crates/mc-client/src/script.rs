@@ -15,6 +15,9 @@
 //! by `n` since the script started) and/or `"frame": n` (not before the
 //! `n`-th frame); `wait` waits relatively. Actions run in order; a
 //! `screenshot` holds the script until the PNG is written.
+//!
+//! In a browser the script comes from the test that drives the page, and what
+//! it writes goes back there ([`crate::platform::save_output`]).
 
 #![allow(clippy::disallowed_methods)]
 
@@ -26,6 +29,7 @@ use serde::Deserialize;
 use crate::game::Game;
 use crate::input::DeviceInput;
 use crate::keys;
+use crate::platform::{save_output, script_done};
 use crate::screenshot::{PendingScreenshots, take_screenshot};
 
 /// A mouse button in a script.
@@ -388,6 +392,8 @@ pub struct FrameCapture {
     pub dir: PathBuf,
     /// Frames left.
     pub remaining: u32,
+    /// `frames.jsonl` so far.
+    pub lines: String,
 }
 
 /// Captures this frame for `screenshot_frames` (after the game frame, so
@@ -399,7 +405,6 @@ pub fn capture_frames(
     game: NonSend<Game>,
     state: Res<State<crate::app::AppState>>,
 ) {
-    use std::io::Write;
     let Some(mut c) = capture else {
         return;
     };
@@ -415,8 +420,13 @@ pub fn capture_frames(
         .observe(
             move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
                 // TYPE_INT_RGB, as the screenshot action's files.
+                let mut png = std::io::Cursor::new(Vec::new());
                 if let Ok(d) = captured.image.clone().try_into_dynamic()
-                    && let Err(e) = d.to_rgb8().save_with_format(&path, image::ImageFormat::Png)
+                    && let Err(e) = d
+                        .to_rgb8()
+                        .write_to(&mut png, image::ImageFormat::Png)
+                        .map_err(|e| e.to_string())
+                        .and_then(|()| save_output(&path, png.get_ref()))
                 {
                     error!("script: {}: {e}", path.display());
                 }
@@ -435,12 +445,11 @@ pub fn capture_frames(
         "progress": l.progress,
         "world": game.the_world.is_some(),
     });
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(c.dir.join("frames.jsonl"));
-    if let Ok(mut f) = file {
-        let _ = writeln!(f, "{line}");
+    c.lines += &format!("{line}\n");
+    if c.remaining == 0
+        && let Err(e) = save_output(&c.dir.join("frames.jsonl"), c.lines.as_bytes())
+    {
+        error!("script: {e}");
     }
 }
 
@@ -540,6 +549,8 @@ pub struct ScriptRunner {
     waiting: Option<(Option<u64>, Option<u64>, bool)>,
     /// Frames a `click_button` has waited for its button (WP-3.6c).
     click_waited: u32,
+    /// The platform knows that the script is through.
+    told: bool,
 }
 
 impl ScriptRunner {
@@ -552,12 +563,22 @@ impl ScriptRunner {
             start_ticks: None,
             waiting: None,
             click_waited: 0,
+            told: false,
         }
     }
 
     /// Whether every step ran.
     pub fn finished(&self) -> bool {
         self.next >= self.script.steps.len() && self.waiting.is_none()
+    }
+}
+
+/// Writes a JSON output of a script.
+fn save_json(path: &std::path::Path, v: &serde_json::Value) {
+    let text = serde_json::to_string_pretty(v).unwrap_or_default() + "\n";
+    match save_output(path, text.as_bytes()) {
+        Ok(()) => info!("script: {} written", path.display()),
+        Err(e) => error!("script: {e}"),
     }
 }
 
@@ -660,6 +681,10 @@ pub fn run_script(
             r.waiting = None;
         }
         let Some(step) = r.script.steps.get(r.next).cloned() else {
+            if !r.told {
+                r.told = true;
+                script_done();
+            }
             return;
         };
         if step.tick.is_some_and(|t| ticks < t) || step.frame.is_some_and(|f| r.frames < f) {
@@ -704,19 +729,11 @@ pub fn run_script(
                 ));
             }
             Action::Screenshot { path } => {
-                take_screenshot(&mut commands, &pending, path);
+                take_screenshot(&mut commands, &pending, path, save_output);
                 return;
             }
             Action::Dump { path } => {
-                let v = dump_json(&game, &format!("{:?}", state.get()));
-                if let Some(d) = path.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                let text = serde_json::to_string_pretty(&v).unwrap_or_default();
-                match std::fs::write(&path, text + "\n") {
-                    Ok(()) => info!("script: dump written to {}", path.display()),
-                    Err(e) => error!("script: {}: {e}", path.display()),
-                }
+                save_json(&path, &dump_json(&game, &format!("{:?}", state.get())));
             }
             Action::Save => {
                 if let Some(w) = game.the_world.as_mut() {
@@ -726,6 +743,7 @@ pub fn run_script(
             Action::UsePortal => game.use_portal(false),
             Action::Respawn => game.respawn(false, 0),
             Action::Quit => {
+                script_done();
                 game.shutdown();
                 return;
             }
@@ -810,14 +828,7 @@ pub fn run_script(
                         "storage": storage,
                         "gaps": gaps,
                     });
-                    if let Some(d) = path.parent() {
-                        let _ = std::fs::create_dir_all(d);
-                    }
-                    let text = serde_json::to_string_pretty(&v).unwrap_or_default();
-                    match std::fs::write(&path, text + "\n") {
-                        Ok(()) => info!("script: debug dump written to {}", path.display()),
-                        Err(e) => error!("script: {}: {e}", path.display()),
-                    }
+                    save_json(&path, &v);
                 });
             }
             Action::DebugModel(spec) => {
@@ -1111,32 +1122,18 @@ pub fn run_script(
                     }
                 };
                 if let Some(report) = report {
-                    if let Some(d) = report.parent() {
-                        let _ = std::fs::create_dir_all(d);
-                    }
-                    let text = serde_json::to_string_pretty(&v).unwrap_or_default();
-                    if let Err(e) = std::fs::write(&report, text + "\n") {
-                        error!("script: {}: {e}", report.display());
-                    }
+                    save_json(&report, &v);
                 }
             }
             Action::ScreenshotFrames { dir, frames } => {
-                let _ = std::fs::create_dir_all(&dir);
                 commands.insert_resource(FrameCapture {
                     dir,
                     remaining: frames,
+                    lines: String::new(),
                 });
             }
             Action::DumpInventory { path } => {
-                let v = inventory_json(&game);
-                if let Some(d) = path.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                let text = serde_json::to_string_pretty(&v).unwrap_or_default();
-                match std::fs::write(&path, text + "\n") {
-                    Ok(()) => info!("script: inventory written to {}", path.display()),
-                    Err(e) => error!("script: {}: {e}", path.display()),
-                }
+                save_json(&path, &inventory_json(&game));
             }
         }
     }

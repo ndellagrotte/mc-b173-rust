@@ -10,7 +10,8 @@ mod setup;
 use bevy::app::PanicHandlerPlugin;
 use bevy::prelude::*;
 use mc_client::app::ScreenKind;
-use mc_client::platform::{page_parameter, web_storage};
+use mc_client::platform::{page_parameter, page_script, web_storage};
+use mc_client::script::Script;
 use mc_client::{ClientConfig, Game, StartAction};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -90,8 +91,11 @@ async fn start() -> Result<(), String> {
     let sounds = setup::installed_sounds()
         .await
         .map_err(|e| format!("The sounds cannot be read: {e}\n\nReload the page to try again."))?;
-    let config =
+    let mut config =
         ClientConfig::from_memory(jar, sounds, StartAction::Title).map_err(|e| e.to_string())?;
+    if let Some(text) = page_script() {
+        take_script(&mut config, &text)?;
+    }
     show_status("");
     crate::app(
         config,
@@ -106,6 +110,24 @@ async fn start() -> Result<(), String> {
     )
     .add_systems(Update, update_setup_link)
     .run();
+    Ok(())
+}
+
+/// Sets what a browser test asks for: a script, and what native takes from its
+/// command line (`--world`, `--seed`, `--username`).
+fn take_script(config: &mut ClientConfig, text: &str) -> Result<(), String> {
+    config.script = Some(Script::parse(text)?);
+    let v = js_sys::JSON::parse(text).map_err(|_| "the script is not JSON")?;
+    let field = |name: &str| js_sys::Reflect::get(&v, &name.into()).ok()?.as_string();
+    if let Some(name) = field("username") {
+        config.username = Some(name);
+    }
+    if let Some(name) = field("world") {
+        config.start = StartAction::World {
+            name,
+            seed: field("seed"),
+        };
+    }
     Ok(())
 }
 
