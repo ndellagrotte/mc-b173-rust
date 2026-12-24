@@ -739,20 +739,14 @@ mod tests {
     fn the_chest_window_closes_in_the_players_update() {
         use crate::gui::screen::Binder;
         use crate::lang::StringTranslate;
-        use crate::paths::ClientPaths;
         use crate::session::Session;
-        use crate::storage::tests::TempDir;
         use crate::textures::ArgbImage;
         use mc_sim::entity::EntityKindData;
         use mc_sim::stats::AchievementMap;
 
-        let dir = TempDir::new("container_close");
-        let paths = ClientPaths {
-            data_dir: dir.0.clone(),
-            jar: "/nonexistent.jar".into(),
-            resources: "/nonexistent".into(),
-        };
-        let mut game = Game::new(paths, AchievementMap::default(), Session::new("T", "-")).unwrap();
+        let storage = Box::new(crate::cached_storage::CachedStorage::default());
+        let mut game =
+            Game::new(storage, AchievementMap::default(), Session::new("T", "-")).unwrap();
         game.open_world("C", Some("5")).unwrap();
         while game.pending.is_some() {
             game.step_pending(i64::MAX);

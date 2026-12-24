@@ -1055,7 +1055,7 @@ mod tests {
     /// names the game uses resolve.
     #[test]
     fn real_resources_when_present() {
-        let Ok(res) = ResourcesDir::open(&crate::paths::default_resources()) else {
+        let Some(res) = crate::assets::local::resources() else {
             return;
         };
         let mut h = host(1.0, 1.0);

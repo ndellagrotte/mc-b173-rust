@@ -43,9 +43,7 @@ pub fn refusal_text(e: &ImportError) -> (String, Vec<String>) {
                     format!("First found in {location} ({detail})."),
                 ],
                 ImportRefusal::Unreadable { path, reason } => {
-                    // The scan reads a staged copy under "import/".
-                    let p = path.strip_prefix("import/").unwrap_or(path);
-                    vec![format!("Cannot read {p}: {reason}")]
+                    vec![format!("Cannot read {path}: {reason}")]
                 }
             };
             lines.push(String::new());
@@ -54,11 +52,7 @@ pub fn refusal_text(e: &ImportError) -> (String, Vec<String>) {
         }
         ImportError::Read(m) => (
             "Cannot import world".to_string(),
-            vec![
-                format!("Cannot read the save folder: {m}"),
-                String::new(),
-                "Nothing was copied.".to_string(),
-            ],
+            vec![m.clone(), String::new(), "Nothing was copied.".to_string()],
         ),
         ImportError::Write(m) => (
             "Cannot import world".to_string(),

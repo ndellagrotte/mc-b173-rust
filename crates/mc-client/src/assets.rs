@@ -1,8 +1,7 @@
 //! Asset access (D8, PLAN_v4 §3.5): the user's `minecraft.jar`, read as a
 //! zip at start-up ([`JarAssets`]), and the `resources/` directory of sounds
 //! and music ([`ResourcesDir`]). Nothing of Mojang's is embedded or
-//! committed; a missing jar or directory is a start-up error naming the path
-//! ([`AssetError`]).
+//! committed.
 //!
 //! Resource names are the vanilla ones, absolute in the jar
 //! (`TexturePackBase.getResourceAsStream("/terrain.png")`,
@@ -15,11 +14,8 @@
 //! classes), so readers need no file handle and the resource is `Send +
 //! Sync`.
 
-#![allow(clippy::disallowed_methods)]
-
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
@@ -52,28 +48,13 @@ pub const MISC_FOLIAGECOLOR_PNG: &str = "/misc/foliagecolor.png";
 /// The achievement GUID map (`AchievementMap`, AchievementMap.java).
 pub const ACHIEVEMENT_MAP_TXT: &str = "/achievement/map.txt";
 
-/// A start-up asset problem (D8: names the expected path).
+/// A problem with the game files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AssetError {
-    /// The jar is missing or unreadable.
-    Jar {
-        /// The path tried.
-        path: PathBuf,
-        /// Why.
-        reason: String,
-    },
-    /// The `resources/` directory is missing.
-    Resources {
-        /// The path tried.
-        path: PathBuf,
-    },
-    /// A resource is not in the jar.
-    Missing {
-        /// The resource name.
-        name: String,
-        /// The jar.
-        jar: PathBuf,
-    },
+    /// The jar is unreadable: why.
+    Jar(String),
+    /// A resource of this name is not in the jar.
+    Missing(String),
     /// A resource did not decode.
     Decode {
         /// The resource name.
@@ -86,19 +67,12 @@ pub enum AssetError {
 impl std::fmt::Display for AssetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AssetError::Jar { path, reason } => write!(
+            AssetError::Jar(reason) => write!(
                 f,
-                "cannot read the Beta 1.7.3 client jar at {} ({reason}); check the Prism Launcher b1.7.3 instance (--prism-instance), or launch it from Prism once more so it downloads the jar again (docs/RUNNING.md)",
-                path.display()
+                "The Beta 1.7.3 client jar cannot be read ({reason}). Add ?setup to the \
+                 page's address to replace the game files."
             ),
-            AssetError::Resources { path } => write!(
-                f,
-                "no resources/ directory at {}; check the Prism Launcher b1.7.3 instance (--prism-instance), or launch it from Prism once so it downloads the sounds and music (docs/RUNNING.md)",
-                path.display()
-            ),
-            AssetError::Missing { name, jar } => {
-                write!(f, "{name} is not in {}", jar.display())
-            }
+            AssetError::Missing(name) => write!(f, "{name} is not in the client jar"),
             AssetError::Decode { name, reason } => write!(f, "cannot decode {name}: {reason}"),
         }
     }
@@ -114,49 +88,31 @@ fn terrain_entry() -> &'static str {
 /// The jar's resources (module docs).
 #[derive(Resource, Clone, Debug)]
 pub struct JarAssets {
-    path: PathBuf,
     /// Every non-class, non-directory entry, by name without a leading `/`.
     entries: BTreeMap<String, Vec<u8>>,
 }
 
 impl JarAssets {
-    /// Opens and indexes the jar at `path`.
-    pub fn open(path: &Path) -> Result<Self, AssetError> {
-        let err = |reason: String| AssetError::Jar {
-            path: path.to_path_buf(),
-            reason,
-        };
-        let bytes = std::fs::read(path).map_err(|e| err(e.to_string()))?;
-        Self::from_bytes(path, bytes).map_err(err)
-    }
-
-    /// Indexes a jar already in memory (`path` is for messages).
-    pub fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self, String> {
-        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    /// Indexes the jar with these bytes.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, AssetError> {
+        let err = |e: String| AssetError::Jar(e);
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| err(e.to_string()))?;
         let mut entries = BTreeMap::new();
         for i in 0..zip.len() {
-            let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
+            let mut f = zip.by_index(i).map_err(|e| err(e.to_string()))?;
             if f.is_dir() || f.name().ends_with(".class") {
                 continue;
             }
             let name = f.name().trim_start_matches('/').to_string();
             let mut buf = Vec::with_capacity(f.size() as usize);
             f.read_to_end(&mut buf)
-                .map_err(|e| format!("{name}: {e}"))?;
+                .map_err(|e| err(format!("{name}: {e}")))?;
             entries.insert(name, buf);
         }
         if !entries.contains_key(terrain_entry()) {
-            return Err("no terrain.png in the jar (is it a Beta 1.7.3 client jar?)".into());
+            return Err(err("there is no terrain.png in it".into()));
         }
-        Ok(JarAssets {
-            path: path.to_path_buf(),
-            entries,
-        })
-    }
-
-    /// The jar's path.
-    pub fn path(&self) -> &Path {
-        &self.path
+        Ok(JarAssets { entries })
     }
 
     /// `getResourceAsStream(name)`'s bytes (`name` with or without the
@@ -169,10 +125,8 @@ impl JarAssets {
 
     /// The bytes, or [`AssetError::Missing`].
     pub fn require(&self, name: &str) -> Result<&[u8], AssetError> {
-        self.get(name).ok_or_else(|| AssetError::Missing {
-            name: name.to_string(),
-            jar: self.path.clone(),
-        })
+        self.get(name)
+            .ok_or_else(|| AssetError::Missing(name.to_string()))
     }
 
     /// The names of the indexed resources (with a leading `/`).
@@ -235,43 +189,17 @@ pub struct Lang(pub StringTranslate);
 /// (Minecraft.java:1380-1396) hands to the sound manager. Downloading is
 /// deferred (D2); the directory is the user's.
 ///
-/// The files are read from the directory, or from memory where there is no
-/// file system (the browser, docs/WEB_PORT_PLAN.md). There, music and records
-/// are only named: they are too large to be held. The default is empty.
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+/// The files are in memory, except music and records, which are only named:
+/// they are too large to be held (docs/WEB_PORT_PLAN.md). The default is
+/// empty.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourcesDir {
-    source: ResourcesSource,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ResourcesSource {
-    /// The directory.
-    Dir(PathBuf),
     /// Every file, by resource name; `None` for one that is only named.
-    Memory(Arc<BTreeMap<String, Option<Vec<u8>>>>),
-}
-
-impl Default for ResourcesDir {
-    fn default() -> Self {
-        Self::from_files(BTreeMap::new(), [])
-    }
+    files: Arc<BTreeMap<String, Option<Vec<u8>>>>,
 }
 
 impl ResourcesDir {
-    /// Checks that `root` is a directory.
-    pub fn open(root: &Path) -> Result<Self, AssetError> {
-        if root.is_dir() {
-            Ok(ResourcesDir {
-                source: ResourcesSource::Dir(root.to_path_buf()),
-            })
-        } else {
-            Err(AssetError::Resources {
-                path: root.to_path_buf(),
-            })
-        }
-    }
-
-    /// A directory held in memory: its files by resource name
+    /// The directory with `files` by resource name
     /// (`"newsound/random/click.ogg"`), and the names of files that are kept
     /// elsewhere. Those are listed but cannot be [read](Self::read).
     pub fn from_files(
@@ -281,37 +209,22 @@ impl ResourcesDir {
         let files = files.into_iter().map(|(name, bytes)| (name, Some(bytes)));
         let elsewhere = elsewhere.into_iter().map(|name| (name, None));
         ResourcesDir {
-            source: ResourcesSource::Memory(Arc::new(elsewhere.chain(files).collect())),
+            files: Arc::new(elsewhere.chain(files).collect()),
         }
     }
 
     /// The names of all files as `installResource` receives them
     /// (`/`-separated, relative), each directory's entries sorted by name.
-    /// The directory is read anew by every call.
     pub fn list(&self) -> Vec<String> {
-        let mut names = Vec::new();
-        match &self.source {
-            ResourcesSource::Dir(root) => list_files(root, "", &mut names),
-            ResourcesSource::Memory(files) => names.extend(files.keys().cloned()),
-        }
+        let mut names: Vec<String> = self.files.keys().cloned().collect();
         names.sort_by(|a, b| a.split('/').cmp(b.split('/')));
         names
     }
 
     /// The bytes of a file of [`Self::list`].
     pub fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
-        match &self.source {
-            ResourcesSource::Dir(root) => {
-                let mut p = root.clone();
-                p.extend(name.split('/'));
-                std::fs::read(p)
-            }
-            ResourcesSource::Memory(files) => files
-                .get(name)
-                .cloned()
-                .flatten()
-                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
-        }
+        let bytes = self.files.get(name).cloned().flatten();
+        bytes.ok_or_else(|| std::io::ErrorKind::NotFound.into())
     }
 
     /// `installResource`'s routing (Minecraft.java:1380-1396): the
@@ -335,23 +248,6 @@ impl ResourcesDir {
     }
 }
 
-/// `loadResource`'s recursion over the files below `dir`, unsorted.
-// src: ThreadDownloadResources.java:67-82
-fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let name = format!("{prefix}{}", e.file_name().to_string_lossy());
-        let path = e.path();
-        if path.is_dir() {
-            list_files(&path, &format!("{name}/"), out);
-        } else {
-            out.push(name);
-        }
-    }
-}
-
 /// The three `SoundManager` pools a resource can go to
 /// (`addSound`/`addStreaming`/`addMusic`; WP-3.8 owns them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,18 +260,57 @@ pub enum SoundPoolKind {
     Music,
 }
 
+/// The developer's own game files, in the usual places of a Prism Launcher
+/// `b1.7.3` instance (D8: never committed). Tests that want them skip without.
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)]
+pub(crate) mod local {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    fn prism() -> Option<PathBuf> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let roots = [
+            std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("PrismLauncher")),
+            Some(home.join(".local/share/PrismLauncher")),
+            Some(home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher")),
+            Some(home.join("Library/Application Support/PrismLauncher")),
+        ];
+        let mut roots = roots.into_iter().flatten();
+        roots.find(|r| r.join("instances/b1.7.3").is_dir())
+    }
+
+    /// The client jar.
+    pub(crate) fn jar() -> Option<JarAssets> {
+        let path = "libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar";
+        let bytes = std::fs::read(prism()?.join(path)).ok()?;
+        Some(JarAssets::from_bytes(bytes).unwrap())
+    }
+
+    /// `resources/`, all of it in memory.
+    pub(crate) fn resources() -> Option<ResourcesDir> {
+        let instance = prism()?.join("instances/b1.7.3");
+        let dirs = ["minecraft/resources", ".minecraft/resources"];
+        let root = dirs
+            .map(|d| instance.join(d))
+            .into_iter()
+            .find(|d| d.is_dir())?;
+        let files = crate::export::tests::read_tree(Path::new(&root));
+        Some(ResourcesDir::from_files(files.into_iter().collect(), []))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn missing_jar_names_the_path() {
-        let e = JarAssets::open(Path::new("/nonexistent/minecraft.jar")).unwrap_err();
-        let s = e.to_string();
-        assert!(s.contains("/nonexistent/minecraft.jar"), "{s}");
-        assert!(s.contains("--prism-instance"), "{s}");
-        let e = ResourcesDir::open(Path::new("/nonexistent/resources")).unwrap_err();
-        assert!(e.to_string().contains("/nonexistent/resources"));
+    fn a_bad_jar_is_refused() {
+        let e = JarAssets::from_bytes(b"no".to_vec()).unwrap_err();
+        assert!(e.to_string().contains("?setup"), "{e}");
+        let e = JarAssets::from_bytes(crate::zip_files::zip_of(&[("a.txt", b"")])).unwrap_err();
+        assert!(e.to_string().contains("terrain.png"), "{e}");
     }
 
     #[test]
@@ -396,39 +331,27 @@ mod tests {
         assert_eq!(ResourcesDir::install_resource_kind("nodir"), None);
     }
 
-    /// A directory and the same files in memory list and read alike, with
-    /// each directory's entries in name order (`a.b` after `a/`, although
+    /// Each directory's entries come in name order (`a.b` after `a/`, although
     /// `.` sorts before `/`).
     #[test]
-    fn resources_from_a_directory_and_from_memory() {
+    fn resources_in_order() {
         let names = ["sound/a/x.ogg", "sound/a.ogg", "sound/b1.ogg"];
-        let d = crate::storage::tests::TempDir::new("resources");
-        let mut files = BTreeMap::new();
-        for n in names {
-            let p = d.0.join(n);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, n).unwrap();
-            files.insert(n.to_string(), n.as_bytes().to_vec());
-        }
-        for r in [
-            ResourcesDir::open(&d.0).unwrap(),
-            ResourcesDir::from_files(files, []),
-        ] {
-            assert_eq!(r.list(), names);
-            assert_eq!(r.read(names[0]).unwrap(), names[0].as_bytes());
-            assert!(r.read("sound/none.ogg").is_err());
-        }
+        let files = names.map(|n| (n.to_string(), n.as_bytes().to_vec()));
+        let r = ResourcesDir::from_files(files.into(), ["music/m.ogg".to_string()]);
+        assert_eq!(r.list()[0], "music/m.ogg");
+        assert_eq!(r.list()[1..], names);
+        assert_eq!(r.read(names[0]).unwrap(), names[0].as_bytes());
+        assert!(r.read("music/m.ogg").is_err());
+        assert!(r.read("sound/none.ogg").is_err());
         assert!(ResourcesDir::default().list().is_empty());
     }
 
     /// Against the real jar when it is present (D8: it is never committed).
     #[test]
     fn the_default_jar_when_present() {
-        let path = crate::paths::default_jar();
-        if !path.exists() {
+        let Some(jar) = local::jar() else {
             return;
-        }
-        let jar = JarAssets::open(&path).unwrap();
+        };
         let (w, h, px) = jar.rgba(TERRAIN_PNG).unwrap();
         assert_eq!((w, h), (256, 256));
         assert_eq!(px.len(), 256 * 256 * 4);

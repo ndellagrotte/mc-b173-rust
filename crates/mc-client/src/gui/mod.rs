@@ -518,14 +518,11 @@ mod tests {
     use crate::app::ScreenKind;
     use crate::events::ClientSound;
     use crate::lang::StringTranslate;
-    use crate::paths::ClientPaths;
     use crate::session::Session;
-    use crate::storage::tests::TempDir;
     use mc_sim::stats::AchievementMap;
     use screen::{ScreenBase, default_key_typed};
 
     struct Env {
-        _dir: TempDir,
         game: Game,
         binder: Binder,
         registry: ScreenRegistry,
@@ -534,17 +531,11 @@ mod tests {
     }
 
     fn env() -> Env {
-        let dir = TempDir::new("gui");
-        let paths = ClientPaths {
-            data_dir: dir.0.clone(),
-            jar: "/nonexistent.jar".into(),
-            resources: "/nonexistent".into(),
-        };
-        let game = Game::new(paths, AchievementMap::default(), Session::new("T", "-")).unwrap();
+        let storage = Box::new(crate::cached_storage::CachedStorage::default());
+        let game = Game::new(storage, AchievementMap::default(), Session::new("T", "-")).unwrap();
         let mut registry = ScreenRegistry::default();
         register_screens(&mut registry);
         Env {
-            _dir: dir,
             game,
             binder: Binder::default(),
             registry,

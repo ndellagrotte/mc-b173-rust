@@ -51,6 +51,16 @@ pub fn new_random_seed() -> i64 {
     }
 }
 
+/// The [`mc_sim::save::Clock`] of real time (`System.currentTimeMillis()`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WallClock;
+
+impl mc_sim::save::Clock for WallClock {
+    fn current_time_millis(&mut self) -> i64 {
+        current_time_millis()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

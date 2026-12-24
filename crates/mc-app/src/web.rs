@@ -13,6 +13,7 @@ use bevy::pbr::PbrPlugin;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use mc_client::app::ScreenKind;
+use mc_client::assets::JarAssets;
 use mc_client::platform::{page_parameter, page_script, web_storage};
 use mc_client::script::Script;
 use mc_client::{ClientConfig, ClientPlugin, Game, StartAction};
@@ -94,8 +95,13 @@ async fn start() -> Result<(), String> {
     let sounds = setup::installed_sounds()
         .await
         .map_err(|e| format!("The sounds cannot be read: {e}\n\nReload the page to try again."))?;
-    let mut config =
-        ClientConfig::from_memory(jar, sounds, StartAction::Title).map_err(|e| e.to_string())?;
+    let mut config = ClientConfig {
+        jar: JarAssets::from_bytes(jar).map_err(|e| e.to_string())?,
+        resources: sounds,
+        username: "Player".into(),
+        start: StartAction::Title,
+        script: None,
+    };
     if let Some(text) = page_script() {
         take_script(&mut config, &text)?;
     }
@@ -161,7 +167,7 @@ fn take_script(config: &mut ClientConfig, text: &str) -> Result<(), String> {
     let v = js_sys::JSON::parse(text).map_err(|_| "the script is not JSON")?;
     let field = |name: &str| js_sys::Reflect::get(&v, &name.into()).ok()?.as_string();
     if let Some(name) = field("username") {
-        config.username = Some(name);
+        config.username = name;
     }
     if let Some(name) = field("world") {
         config.start = StartAction::World {

@@ -161,7 +161,7 @@ for (const kind of BROWSERS) {
           IN_GAME,
           { action: "set_block", rel: true, x: 0, y: 2, z: 0, id: 41 },
           ticks(50),
-          { action: "export_world", name: "Travels", path: "exports", report: "r.json" },
+          { action: "export_world", name: "Travels", report: "r.json" },
         ],
       });
       assert.equal(json(files, "r.json").ok, true);

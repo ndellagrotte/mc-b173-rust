@@ -10,7 +10,6 @@
 //!   of an interrupted setup do not count.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use mc_client::assets::{ResourcesDir, SoundPoolKind};
 use mc_client::instance_zip::{InstanceFiles, read_instance_zip};
@@ -141,8 +140,7 @@ async fn import_worlds(mut files: InstanceFiles) -> String {
         let imported = async {
             start_storage().await?;
             let files = files.read_world(&world).map_err(|e| e.to_string())?;
-            let name = import_world_files(&world, files)
-                .map_err(|e| e.naming_folder(Path::new(&world)).to_string())?;
+            let name = import_world_files(&world, files).map_err(|e| e.to_string())?;
             if let Err(e) = flush_storage().await {
                 // No half a world, and room for the next one.
                 delete_world(&name);

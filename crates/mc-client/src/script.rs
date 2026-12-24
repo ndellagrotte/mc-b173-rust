@@ -1,8 +1,9 @@
-//! The scripted-input dev mode (project-owned, not vanilla): `--script
-//! file.json` drives the game from a list of timed actions instead of the
-//! keyboard and mouse, takes screenshots and writes state dumps, so later
-//! work packages can smoke-test without a person at the window. The format
-//! is documented in `crates/mc-client/README.md`.
+//! The scripted-input dev mode (project-owned, not vanilla): a list of timed
+//! actions drives the game instead of the keyboard and mouse, takes
+//! screenshots and writes state dumps. The script comes from the test that
+//! drives the page (tests/web), and what it writes goes back there
+//! ([`crate::platform::save_output`]). The format is documented in
+//! `crates/mc-client/README.md`.
 //!
 //! While a script runs, real input devices are ignored ([`DeviceInput`]),
 //! the window counts as focused (`Display.isActive()`) and the desktop
@@ -15,11 +16,6 @@
 //! by `n` since the script started) and/or `"frame": n` (not before the
 //! `n`-th frame); `wait` waits relatively. Actions run in order; a
 //! `screenshot` holds the script until the PNG is written.
-//!
-//! In a browser the script comes from the test that drives the page, and what
-//! it writes goes back there ([`crate::platform::save_output`]).
-
-#![allow(clippy::disallowed_methods)]
 
 use std::path::PathBuf;
 
@@ -353,10 +349,10 @@ pub enum Action {
         #[serde(default)]
         double: bool,
     },
-    /// Dev (WP-4.5): exports the world `saves/<name>` into the folder
-    /// `path` (as `<path>/<name>`) through [`crate::export::export_from_game`]:
+    /// Dev (WP-4.5): exports the world `saves/<name>` as a zip, a download,
+    /// through [`crate::export::export_from_game`]:
     /// the open world is saved first when it is that world; the world is
-    /// validated, copied and read back. In game this is a full
+    /// validated, zipped and read back. In game this is a full
     /// `saveWorld(true)` (World.java:278-291), which vanilla runs only on
     /// quit or a world change: it resets every modified chunk's
     /// `isModified`/`lastSaveTime`, so the run's later autosaves differ
@@ -366,8 +362,6 @@ pub enum Action {
     ExportWorld {
         /// The world's folder in `saves/`.
         name: String,
-        /// The target folder.
-        path: PathBuf,
         /// The JSON report.
         #[serde(default)]
         report: Option<PathBuf>,
@@ -525,12 +519,6 @@ impl Script {
             }
         }
         Ok(Script { steps })
-    }
-
-    /// Reads and parses a script file.
-    pub fn load(path: &std::path::Path) -> Result<Script, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Script::parse(&text)
     }
 }
 
@@ -809,12 +797,10 @@ pub fn run_script(
                     let src = w.get_resource::<crate::debug::DebugSources>().cloned();
                     let stats = w.get_resource::<crate::terrain::TerrainStats>().copied();
                     let fps_line = w.get_non_send::<Game>().map(|g| g.debug.clone());
-                    // WP-4.3: the frame-time window, phases, start-up and
-                    // the storage counters.
+                    // WP-4.3: the frame-time window, phases and start-up.
                     let perf = w
                         .get_resource::<crate::perf::PerfStats>()
                         .map(|p| p.to_json());
-                    let storage = crate::storage::StorageCounters::now().to_json();
                     // WP-4.8: the simulation's gap counters.
                     let gaps =
                         gaps_json(w.get_non_send::<Game>().and_then(|g| g.the_world.as_ref()));
@@ -825,7 +811,6 @@ pub fn run_script(
                         "renders": src.as_ref().map(|s| s.renders.clone()),
                         "terrain": stats.map(|s| s.to_json()),
                         "perf": perf,
-                        "storage": storage,
                         "gaps": gaps,
                     });
                     save_json(&path, &v);
@@ -1105,8 +1090,8 @@ pub fn run_script(
                     }
                 }
             }
-            Action::ExportWorld { name, path, report } => {
-                let v = match crate::export::export_from_game(&mut game, &name, &path) {
+            Action::ExportWorld { name, report } => {
+                let v = match crate::export::export_from_game(&mut game, &name) {
                     Ok(r) => {
                         info!(
                             "script: exported saves/{name} to {} ({} files, {} chunks checked)",
@@ -1543,15 +1528,14 @@ mod tests {
     #[test]
     fn parses_the_wp_4_5_export_action() {
         let s = Script::parse(
-            r#"[{"action": "export_world", "name": "w", "path": "/tmp/out"},
-                {"action": "export_world", "name": "w", "path": "o", "report": "r.json"}]"#,
+            r#"[{"action": "export_world", "name": "w"},
+                {"action": "export_world", "name": "w", "report": "r.json"}]"#,
         )
         .unwrap();
         assert_eq!(
             s.steps[0].action,
             Action::ExportWorld {
                 name: "w".into(),
-                path: "/tmp/out".into(),
                 report: None
             }
         );
@@ -1559,11 +1543,9 @@ mod tests {
             s.steps[1].action,
             Action::ExportWorld {
                 name: "w".into(),
-                path: "o".into(),
                 report: Some("r.json".into())
             }
         );
-        assert!(Script::parse(r#"[{"action": "export_world", "name": "w"}]"#).is_err());
     }
 
     #[test]

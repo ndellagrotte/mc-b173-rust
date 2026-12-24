@@ -56,7 +56,7 @@ fn read_limited(
         return Err(ZipError::NotAnInstance);
     }
 
-    // The game folder, as `paths::prism_resources` picks it.
+    // The game folder: `minecraft/`, in older instances `.minecraft/`.
     let (game, kept) = roots
         .iter()
         .flat_map(|root| [format!("{root}minecraft/"), format!("{root}.minecraft/")])
@@ -221,10 +221,10 @@ mod tests {
     }
 
     /// The user's instance when present (D8): what comes out of its zip is
-    /// what the native client reads, records decoded.
+    /// what its `resources/` holds, records decoded.
     #[test]
     fn the_real_instance_when_present() {
-        let Ok(dir) = ResourcesDir::open(&crate::paths::default_resources()) else {
+        let Some(dir) = crate::assets::local::resources() else {
             return;
         };
         let want: BTreeMap<String, Vec<u8>> = dir

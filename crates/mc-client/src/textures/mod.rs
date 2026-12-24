@@ -1066,11 +1066,9 @@ pub(crate) mod tests {
 
     #[test]
     fn engine_with_the_real_jar() {
-        let path = crate::paths::default_jar();
-        if !path.exists() {
+        let Some(jar) = crate::assets::local::jar() else {
             return;
-        }
-        let jar = JarAssets::open(&path).unwrap();
+        };
         let mut images = Assets::<Image>::default();
         let mut t = Textures::new(false);
         t.math_random = JavaRandom::new(5);

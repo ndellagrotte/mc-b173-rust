@@ -100,8 +100,6 @@
 //! to free), `Controllers`, the AWT canvas and `loadScreen`'s Mojang logo
 //! (drawing, WP-3.6).
 
-use std::path::PathBuf;
-
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 use mc_core::java_random::JavaRandom;
@@ -109,7 +107,7 @@ use mc_core::math::floor_double;
 use mc_sim::entity::player::{self as player_fns};
 use mc_sim::entity::{Entity, EntityKindData, dispatch};
 use mc_sim::player_controller::{self, PlayerControllerSp, send_place_block, send_use_item};
-use mc_sim::save::{SaveConverterMcRegion, SaveFormat, SaveStore, SharedSaveStore};
+use mc_sim::save::{SaveConverterMcRegion, SaveFormat, SaveStore, SharedSaveStore, Storage};
 use mc_sim::stats::{AchievementMap, StatFileWriter, stat, stat_list};
 use mc_sim::world::client_requests::ClientRequest;
 use mc_sim::world::events::WorldEvent;
@@ -119,17 +117,17 @@ use mc_sim::world::teleporter::Teleporter;
 use mc_sim::world::{ClockSeeds, World, WorldEnvironment};
 
 use crate::app::{AppState, GuiScreen, ScaledResolution, ScreenKind};
+use crate::cached_storage::SAVES_DIR;
 use crate::camera::{self, CameraState, EntityRendererCam};
 use crate::clock;
+use crate::clock::WallClock;
 use crate::events::{ClientEvent, ClientSound, WorldEventMsg};
 use crate::input::{InputEvent, InputQueue, MouseHelper, MovementInputFromOptions};
 use crate::keys;
 use crate::loading::{IProgressUpdate, LoadingScreenRenderer};
-use crate::paths::{ClientPaths, SAVES_DIR};
 use crate::platform;
 use crate::session::Session;
 use crate::settings::{self, EnumOptions, GameSettings};
-use crate::storage::WallClock;
 use crate::timer::Timer;
 
 /// `Block.grass.blockID` (Minecraft.java:923).
@@ -282,18 +280,16 @@ pub enum StartAction {
         /// The seed text, `None` for a random seed.
         seed: Option<String>,
     },
-    /// Import a vanilla save folder into `saves/`, then open it.
-    Import {
-        /// The folder.
-        path: PathBuf,
-    },
 }
+
+/// The zlib level chunks are saved at. An autosave deflates up to 24 chunks
+/// on the page's only thread. This level takes a third of the default's time
+/// and makes files a third larger (docs/PERF.md §9).
+const CHUNK_ZLIB_LEVEL: u32 = 2;
 
 /// `Minecraft`'s state (module docs).
 pub struct Game {
-    /// The client's paths.
-    pub paths: ClientPaths,
-    /// The data directory's storage (shared with the save code).
+    /// The game's storage, vanilla's `mcDataDir` (shared with the save code).
     pub store: SharedSaveStore,
     /// `saveLoader`: the saves directory.
     // src: Minecraft.java:146, :237
@@ -459,18 +455,16 @@ pub struct Game {
 }
 
 impl Game {
-    /// `startGame()`'s non-GL part: the data directory's storage, the save
-    /// format, `options.txt`, the stats file, the timer and the camera.
+    /// `startGame()`'s non-GL part, on the storage `fs`: the save format, `options.txt`, the stats file, the timer and the camera.
     /// `achievement_map` is the jar's `/achievement/map.txt`.
     // src: Minecraft.java:196-302
     pub fn new(
-        paths: ClientPaths,
+        mut fs: Box<dyn Storage>,
         achievement_map: AchievementMap,
         session: Session,
     ) -> Result<Game, String> {
         let now = clock::current_time_millis();
         let nano = clock::nano_time();
-        let mut fs = platform::open_storage(&paths.data_dir)?;
         // src: Minecraft.java:238 (new GameSettings(this, mcDataDir))
         let game_settings = settings::load_options(&mut *fs);
         // src: Minecraft.java:247 (new StatFileWriter(session, mcDataDir))
@@ -478,11 +472,10 @@ impl Game {
             StatFileWriter::open(&mut *fs, "", &session.username, &achievement_map)
                 .map_err(|e| format!("cannot read the stats: {e}"))?;
         let store = SaveStore::shared(fs, Box::new(WallClock));
-        store.borrow_mut().region_cache.zlib_level = platform::CHUNK_ZLIB_LEVEL;
+        store.borrow_mut().region_cache.zlib_level = CHUNK_ZLIB_LEVEL;
         // src: Minecraft.java:237
         let save_loader = SaveConverterMcRegion::new(store.clone(), SAVES_DIR);
         Ok(Game {
-            paths,
             store,
             save_loader,
             game_settings,
@@ -2379,9 +2372,8 @@ impl Game {
             }
             self.update_camera_and_render(partial, camera_state);
         }
-        if platform::FULLSCREEN_NEEDS_FOCUS && !self.display_active && self.fullscreen {
-            self.toggle_fullscreen();
-        }
+        // Vanilla's window leaves the full screen when it loses the focus
+        // (Minecraft.java:572-575); a page keeps it, and the browser ends it.
         let now_nano = clock::nano_time();
         if self.game_settings.show_debug_info {
             self.display_debug_info(var24, now_nano);
@@ -2530,11 +2522,6 @@ pub fn game_frame(bw: &mut bevy::ecs::world::World) {
     };
     if exit {
         flush_outbox(bw);
-        // The files queued by the last save reach the disk before the
-        // process ends (`storage` module docs).
-        if let Err(e) = platform::flush_writes() {
-            error!("{e}");
-        }
         bw.write_message(AppExit::Success);
         return;
     }
@@ -2660,12 +2647,8 @@ pub fn take_requested_screenshot(
         return;
     }
     game.screenshot_requested = false;
-    let line = crate::screenshot::save_screenshot(
-        &mut commands,
-        &pending,
-        &game.paths.data_dir,
-        clock::current_time_millis(),
-    );
+    let line =
+        crate::screenshot::save_screenshot(&mut commands, &pending, clock::current_time_millis());
     // ingameGUI.addChatMessage(ScreenShotHelper.saveScreenshot(...))
     events.write(ClientEvent::ChatMessage(line));
 }
@@ -2732,20 +2715,19 @@ pub fn publish_frame_view(game: NonSend<Game>, mut view: ResMut<FrameView>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::tests::TempDir;
+    use crate::cached_storage::CachedStorage;
 
-    fn game(dir: &TempDir) -> Game {
-        let paths = ClientPaths {
-            data_dir: dir.0.clone(),
-            jar: PathBuf::from("/nonexistent.jar"),
-            resources: PathBuf::from("/nonexistent"),
-        };
+    fn game(dir: &CachedStorage) -> Game {
         Game::new(
-            paths,
+            Box::new(dir.clone()),
             AchievementMap::default(),
             Session::new("Tester", "-"),
         )
         .unwrap()
+    }
+
+    fn has(dir: &CachedStorage, path: &str) -> bool {
+        dir.clone().read(path).unwrap().is_some()
     }
 
     /// Ticks without Bevy: the world part of `runTick` (no hooks).
@@ -2767,7 +2749,7 @@ mod tests {
 
     #[test]
     fn create_play_save_reopen() {
-        let dir = TempDir::new("game");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         assert_eq!(g.game_settings, GameSettings::default());
         g.open_world("T", Some("123")).unwrap();
@@ -2805,12 +2787,12 @@ mod tests {
         let x = g.player().unwrap().base.pos_x;
         assert!((x - saved_x).abs() < 1e-9, "{x} vs {saved_x}");
         // The stats file was written (create, load and start-game stats).
-        assert!(dir.0.join("stats/stats_tester_unsent.dat").exists());
+        assert!(has(&dir, "stats/stats_tester_unsent.dat"));
     }
 
     #[test]
     fn escape_pauses_and_escape_resumes() {
-        let dir = TempDir::new("pause");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("P", Some("5")).unwrap();
         g.run_pending_to_completion();
@@ -2838,7 +2820,7 @@ mod tests {
 
     #[test]
     fn the_browser_taking_the_mouse_back_pauses_once() {
-        let dir = TempDir::new("taken-back");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("P", Some("5")).unwrap();
         // While it loads there is no pause menu, only no mouse.
@@ -2871,7 +2853,7 @@ mod tests {
 
     #[test]
     fn movement_keys_reach_the_player() {
-        let dir = TempDir::new("move");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("M", Some("7")).unwrap();
         g.run_pending_to_completion();
@@ -2908,7 +2890,7 @@ mod tests {
 
     #[test]
     fn hotbar_keys_and_options_keys() {
-        let dir = TempDir::new("keys");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("K", Some("9")).unwrap();
         g.run_pending_to_completion();
@@ -2931,13 +2913,14 @@ mod tests {
         assert!(g.game_settings.show_debug_info);
         assert_eq!(g.game_settings.render_distance, 1);
         // The change was saved.
-        let text = std::fs::read_to_string(dir.0.join("options.txt")).unwrap();
+        let text = dir.clone().read("options.txt").unwrap().unwrap();
+        let text = String::from_utf8(text).unwrap();
         assert!(text.contains("viewDistance:1\n"));
     }
 
     #[test]
     fn respawn_creates_a_new_player_with_the_old_id() {
-        let dir = TempDir::new("respawn");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("R", Some("11")).unwrap();
         g.run_pending_to_completion();
@@ -2958,7 +2941,7 @@ mod tests {
 
     #[test]
     fn portal_travel_round_trip() {
-        let dir = TempDir::new("portal");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("N", Some("13")).unwrap();
         g.run_pending_to_completion();
@@ -2980,7 +2963,7 @@ mod tests {
         g.use_portal(true);
         assert_eq!(g.the_world.as_ref().unwrap().world_provider.world_type, 0);
         assert_eq!(g.player().unwrap().kind.player().unwrap().dimension, 0);
-        assert!(dir.0.join("saves/N/DIM-1/region").exists());
+        assert!(!dir.is_dir_empty("saves/N/DIM-1/region"));
     }
 
     /// The dev `use_portal` puts the player into the portal the teleporter
@@ -2991,7 +2974,7 @@ mod tests {
     /// overworld before any further tick.
     #[test]
     fn standing_in_a_portal_travels_back() {
-        let dir = TempDir::new("portal_stand");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("S", Some("13")).unwrap();
         g.run_pending_to_completion();
@@ -3040,7 +3023,7 @@ mod tests {
     /// (Minecraft.java:972-976) and respawn leaves one player.
     #[test]
     fn a_dead_player_is_saved_and_the_world_reopens_on_game_over() {
-        let dir = TempDir::new("dead_reopen");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("DP", Some("21")).unwrap();
         g.run_pending_to_completion();
@@ -3062,7 +3045,6 @@ mod tests {
             Some(ScreenKind::GameOver)
         );
         g.change_world1(None);
-        crate::storage::flush_writes().unwrap();
         assert!(g.the_world.is_none());
 
         g.open_world("DP", None).unwrap();
@@ -3103,7 +3085,7 @@ mod tests {
     /// does not follow the respawned player (EntityLiving.java:704-711).
     #[test]
     fn respawn_leaves_a_target_on_the_dead_player() {
-        let dir = TempDir::new("respawn_target");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("RT", Some("23")).unwrap();
         g.run_pending_to_completion();
@@ -3150,25 +3132,23 @@ mod tests {
     /// constructor's 100-tick countdown has run out, on the title screen too.
     #[test]
     fn stats_are_saved_by_the_tick_schedule() {
-        let dir = TempDir::new("stats_tick");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
-        let file = dir.0.join("stats/stats_tester_unsent.dat");
+        let file = "stats/stats_tester_unsent.dat";
         for _ in 0..99 {
             g.run_tick_begin();
         }
         g.read_stat(stat_list::LEAVE_GAME_STAT);
         g.run_tick_begin();
-        crate::storage::flush_writes().unwrap();
-        assert!(!file.exists());
+        assert!(!has(&dir, file));
         g.run_tick_begin();
-        crate::storage::flush_writes().unwrap();
-        assert!(file.exists());
+        assert!(has(&dir, file));
         assert_eq!(g.stat_file_writer.stats_syncher.field_27427_l, 99);
     }
 
     #[test]
     fn dying_in_the_nether_respawns_in_the_overworld() {
-        let dir = TempDir::new("nether_death");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("D", Some("17")).unwrap();
         g.run_pending_to_completion();
@@ -3201,7 +3181,7 @@ mod tests {
 
     #[test]
     fn portal_tick_closes_the_screen_and_finishes_on_the_new_world() {
-        let dir = TempDir::new("portal_tick");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         g.open_world("PT", Some("19")).unwrap();
         g.run_pending_to_completion();
@@ -3267,7 +3247,7 @@ mod tests {
 
     #[test]
     fn escape_does_nothing_where_key_typed_is_empty() {
-        let dir = TempDir::new("escape_empty");
+        let dir = CachedStorage::default();
         let mut g = game(&dir);
         // No world: displayGuiScreen(null) opens the main menu.
         g.display_gui_screen(None);

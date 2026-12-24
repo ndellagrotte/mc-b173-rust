@@ -2,42 +2,35 @@
 //! the select-world screen's "Export..." button for the selected world, in
 //! the style of the import screen ([`super::import_world`]):
 //!
-//! - [`GuiExportWorld`]: "Export world", the world's name, a box for the
-//!   target folder (default `<data-dir>/exports`; typed or pasted, `~/`
-//!   expands to the home directory, the box shows the end of a long path),
-//!   Export and Cancel. Export runs [`crate::export::export_from_game`]
-//!   inside the click (a large world stalls that frame): the world is
-//!   checked, copied to `<folder>/<world folder>` and read back. In a
-//!   browser ([`WORLDS_AS_ZIPS`]) there is no box: the world's files are
-//!   read first, and the copy is a zip that the browser downloads.
+//! - [`GuiExportWorld`]: "Export world", the world's name and what will be
+//!   downloaded, Export and Cancel. Export reads the world's files, then runs
+//!   [`crate::export::export_from_game`] in one go (a large world stalls that
+//!   frame): the world is checked and zipped, and the browser downloads the
+//!   zip.
 //! - [`GuiExportResult`]: drawn as the import refusal dialog (after
-//!   `GuiErrorScreen`): on success "World exported" with the path (wrapped
-//!   at `/`, shortened by [`elide_path`] to the room above the button) and
+//!   `GuiErrorScreen`): on success "World exported" with the zip's name
+//!   (wrapped, shortened by [`elide_path`] to the room above the button) and
 //!   what was checked, Done back to the world list; on a refusal or failure the
-//!   problem (the first offending id and its chunk, the unreadable chunk,
-//!   the folder in the way, …) and "Nothing was exported.", Back to the
-//!   export screen.
+//!   problem (the first offending id and its chunk, the unreadable chunk, …)
+//!   and "Nothing was exported.", Back to the export screen.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mc_sim::save::import::ImportRefusal;
 
 use super::create_world::LABEL_COLOR;
 use super::display_parent;
-use super::import_world::{FIELD_WIDTH, resolve_path, visible_tail};
+use super::import_world::{TEXT_WIDTH, visible_tail};
 use crate::app::ScreenKind;
-use crate::export::{ExportError, ExportReport, default_export_dir, export_from_game};
+use crate::export::{ExportError, ExportReport, export_from_game};
 use crate::gui::batch::GuiGl;
 use crate::gui::draw;
 use crate::gui::error_screen::GREY;
-use crate::gui::font::java_trim;
 use crate::gui::screen::{
-    Screen, ScreenBase, ScreenCtx, default_draw_screen, default_mouse_clicked,
-    draw_default_background,
+    Screen, ScreenBase, ScreenCtx, default_draw_screen, draw_default_background,
 };
 use crate::gui::widgets::button::GuiButton;
-use crate::gui::widgets::textfield::GuiTextField;
-use crate::platform::{self, WORLDS_AS_ZIPS, WorldFiles};
+use crate::platform::{self, WorldFiles};
 
 /// The result dialog's wrap width (scaled pixels), as the import's.
 pub const WRAP: i32 = 300;
@@ -51,11 +44,6 @@ pub struct GuiExportWorld {
     pub world: String,
     /// The world's name as the list shows it.
     pub display_name: String,
-    /// The folder box.
-    pub field: GuiTextField,
-    /// The box's text across re-inits (`None`: not set yet, the default
-    /// folder is filled in by the first `initGui`).
-    text: Option<String>,
     /// An export that waits for the world's files.
     files: Option<WorldFiles>,
 }
@@ -68,8 +56,6 @@ impl GuiExportWorld {
             parent,
             world,
             display_name,
-            field: GuiTextField::new(0, 0, 0, 0, ""),
-            text: None,
             files: None,
         }
     }
@@ -86,13 +72,11 @@ impl GuiExportWorld {
             return;
         };
         self.files = None;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let target = resolve_path(self.field.get_text(), home.as_deref());
         let world = self.world.clone();
         let name = self.display_name.clone();
         let exported = ready
             .map_err(ExportError::Read)
-            .and_then(|()| export_from_game(ctx.game, &world, &target));
+            .and_then(|()| export_from_game(ctx.game, &world));
         match exported {
             Ok(report) => {
                 bevy::log::info!(
@@ -108,7 +92,7 @@ impl GuiExportWorld {
                 ))));
             }
             Err(e) => {
-                bevy::log::warn!("export of saves/{world} to {}: {e}", target.display());
+                bevy::log::warn!("export of saves/{world}: {e}");
                 ctx.display_wrapping_this(move |this| {
                     Box::new(GuiExportResult::failure(Some(this), &e))
                 });
@@ -129,20 +113,10 @@ impl Screen for GuiExportWorld {
     }
 
     fn update_screen(&mut self, ctx: &mut ScreenCtx) {
-        self.field.update_cursor_counter();
         self.step_export(ctx);
     }
 
     fn init_gui(&mut self, ctx: &mut ScreenCtx) {
-        ctx.enable_repeat_events(true);
-        let text = self
-            .text
-            .get_or_insert_with(|| {
-                default_export_dir(&ctx.game.paths.data_dir)
-                    .display()
-                    .to_string()
-            })
-            .clone();
         let (w, h) = (self.base.width, self.base.height);
         let c = &mut self.base.control_list;
         c.clear();
@@ -153,13 +127,6 @@ impl Screen for GuiExportWorld {
             h / 4 + 120 + 12,
             ctx.lang.translate_key("gui.cancel"),
         ));
-        c[0].enabled = !java_trim(&text).is_empty();
-        self.field = GuiTextField::new(w / 2 - FIELD_WIDTH / 2, 60, FIELD_WIDTH, 20, text);
-        self.field.is_focused = true;
-    }
-
-    fn on_gui_closed(&mut self, ctx: &mut ScreenCtx) {
-        ctx.enable_repeat_events(false);
     }
 
     fn action_performed(&mut self, ctx: &mut ScreenCtx, button: usize) {
@@ -175,21 +142,6 @@ impl Screen for GuiExportWorld {
     }
 
     fn key_typed(&mut self, ctx: &mut ScreenCtx, ch: char, key: i32) {
-        if ch == '\u{16}' {
-            // The whole clipboard, as the import screen pastes.
-            if let Some(s) = ctx.get_clipboard_string() {
-                let allowed = &ctx.font.allowed;
-                let mut t = self.field.get_text().to_string();
-                t.extend(s.chars().filter(|c| allowed.is_allowed(*c)));
-                self.field.set_text(t);
-            }
-        } else {
-            let allowed = &ctx.font.allowed;
-            let _ = self.field.textbox_key_typed(allowed, || None, ch, key);
-        }
-        let text = self.field.get_text().to_string();
-        self.base.control_list[0].enabled = !java_trim(&text).is_empty();
-        self.text = Some(text);
         if ch == '\r' {
             self.action_performed(ctx, 0);
         } else if key == crate::keys::KEY_ESCAPE {
@@ -197,89 +149,21 @@ impl Screen for GuiExportWorld {
         }
     }
 
-    fn mouse_clicked(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32, button: i32) {
-        default_mouse_clicked(self, ctx, x, y, button);
-        self.field.mouse_clicked(x, y, button);
-    }
-
     fn draw_screen(&mut self, ctx: &mut ScreenCtx, g: &mut GuiGl, mx: i32, my: i32, _p: f32) {
         draw_default_background(&self.base, ctx, g);
         let (w, h) = (self.base.width, self.base.height);
         let f = ctx.font;
-        let x = w / 2 - FIELD_WIDTH / 2;
+        let x = w / 2 - TEXT_WIDTH / 2;
         draw::draw_centered_string(g, f, "Export world", w / 2, h / 4 - 60 + 20, 16777215);
-        if WORLDS_AS_ZIPS {
-            let lines = [
-                format!("Export '{}'", self.display_name),
-                format!("as a download, {}.zip.", self.world),
-                "The world is checked first.".to_string(),
-            ];
-            for (i, line) in lines.iter().enumerate() {
-                let line = visible_tail(line, FIELD_WIDTH, |s| f.get_string_width(s));
-                draw::draw_string(g, f, line, x, 60 + 10 * i as i32, LABEL_COLOR);
-            }
-            default_draw_screen(&mut self.base, ctx, g, mx, my);
-            return;
+        let lines = [
+            format!("Export '{}'", self.display_name),
+            format!("as a download, {}.zip.", self.world),
+            "The world is checked first.".to_string(),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            let line = visible_tail(line, TEXT_WIDTH, |s| f.get_string_width(s));
+            draw::draw_string(g, f, line, x, 60 + 10 * i as i32, LABEL_COLOR);
         }
-        let label = format!("Export '{}' to the folder:", self.display_name);
-        draw::draw_string(
-            g,
-            f,
-            visible_tail(&label, FIELD_WIDTH, |s| f.get_string_width(s)),
-            x,
-            47,
-            LABEL_COLOR,
-        );
-        // The import box's look (GuiTextField.drawTextBox, GuiTextField.java:84-94).
-        let t = &self.field;
-        draw::draw_rect(
-            g,
-            t.x_pos - 1,
-            t.y_pos - 1,
-            t.x_pos + t.width + 1,
-            t.y_pos + t.height + 1,
-            -6250336,
-        );
-        draw::draw_rect(
-            g,
-            t.x_pos,
-            t.y_pos,
-            t.x_pos + t.width,
-            t.y_pos + t.height,
-            -16777216,
-        );
-        let shown = format!(
-            "{}{}",
-            t.get_text(),
-            if t.cursor_visible() { "_" } else { "" }
-        );
-        let tail = visible_tail(&shown, t.width - 8, |s| f.get_string_width(s));
-        draw::draw_string(
-            g,
-            f,
-            tail,
-            t.x_pos + 4,
-            t.y_pos + (t.height - 8) / 2,
-            14737632,
-        );
-        let into = format!("The world is checked, copied into <folder>/{}", self.world);
-        draw::draw_string(
-            g,
-            f,
-            visible_tail(&into, FIELD_WIDTH, |s| f.get_string_width(s)),
-            x,
-            88,
-            LABEL_COLOR,
-        );
-        draw::draw_string(
-            g,
-            f,
-            "and read back. A folder that is not empty is",
-            x,
-            98,
-            LABEL_COLOR,
-        );
-        draw::draw_string(g, f, "never overwritten.", x, 108, LABEL_COLOR);
         default_draw_screen(&mut self.base, ctx, g, mx, my);
     }
 }
@@ -362,12 +246,7 @@ pub fn success_text(name: &str, r: &ExportReport) -> (String, Vec<DialogLine>) {
     }
     lines.push(DialogLine::Gap);
     lines.push(DialogLine::Text(
-        if WORLDS_AS_ZIPS {
-            "To play it in Beta 1.7.3, unzip it into .minecraft/saves."
-        } else {
-            "To play it in Beta 1.7.3, copy the folder into .minecraft/saves."
-        }
-        .to_string(),
+        "To play it in Beta 1.7.3, unzip it into .minecraft/saves.".to_string(),
     ));
     ("World exported".to_string(), lines)
 }
@@ -407,18 +286,10 @@ pub fn failure_text(e: &ExportError) -> (String, Vec<DialogLine>) {
                 crate::export::rel(path)
             ))],
         ),
-        ExportError::TargetNotEmpty(p) => (
+        ExportError::NoWorld(m) => (
             "Export refused",
-            vec![
-                DialogLine::Text("The folder".to_string()),
-                DialogLine::Path(p.display().to_string()),
-                DialogLine::Text(
-                    "already exists and is not empty (or is inside the world). Choose another folder."
-                        .to_string(),
-                ),
-            ],
+            vec![DialogLine::Text(format!("No such world: {m}"))],
         ),
-        ExportError::NoWorld(m) => ("Export refused", vec![DialogLine::Text(format!("No such world: {m}"))]),
         ExportError::Save(_)
         | ExportError::Read(_)
         | ExportError::Write(_)
@@ -600,7 +471,7 @@ mod tests {
 
     fn report() -> ExportReport {
         ExportReport {
-            path: PathBuf::from("/x/exports/W"),
+            path: "W.zip".into(),
             files: 7,
             bytes: 100,
             digest: WorldDigest {
@@ -622,7 +493,7 @@ mod tests {
         let (t, l) = success_text("My World", &report());
         assert_eq!(t, "World exported");
         assert_eq!(l[0], DialogLine::Text("'My World' was exported to:".into()));
-        assert_eq!(l[1], DialogLine::Path("/x/exports/W".into()));
+        assert_eq!(l[1], DialogLine::Path("W.zip".into()));
         assert_eq!(
             l[3],
             DialogLine::Text(
@@ -634,7 +505,7 @@ mod tests {
             DialogLine::Text("The player is at 1.0, 66.6, -2.2.".into())
         );
         let d = GuiExportResult::success(None, "My World", &report());
-        assert_eq!(d.path(), Some(Path::new("/x/exports/W")));
+        assert_eq!(d.path(), Some(Path::new("W.zip")));
         assert_eq!(d.button, "Done");
     }
 
@@ -676,8 +547,6 @@ mod tests {
                     .into()
             )
         );
-        let (_, l) = failure_text(&ExportError::TargetNotEmpty(PathBuf::from("/x/W")));
-        assert_eq!(l[1], DialogLine::Path("/x/W".into()));
         let (t, l) = failure_text(&ExportError::Write("/x: denied".into()));
         assert_eq!(t, "Export failed");
         assert_eq!(

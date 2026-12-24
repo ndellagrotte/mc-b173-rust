@@ -122,11 +122,9 @@ mod tests {
     /// (the `image` crate straight to ARGB) at the hand-computed index.
     #[test]
     fn lookups_in_the_real_maps() {
-        let path = crate::paths::default_jar();
-        if !path.exists() {
+        let Some(jar) = crate::assets::local::jar() else {
             return;
-        }
-        let jar = crate::assets::JarAssets::open(&path).unwrap();
+        };
         let mut t = crate::textures::Textures::new(false);
         let c = t.load_colorizers(&jar);
         let argb_at = |name: &str, x: u32, y: u32| {

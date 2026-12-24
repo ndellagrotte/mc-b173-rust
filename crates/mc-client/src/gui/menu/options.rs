@@ -259,8 +259,7 @@ mod tests {
     /// With the user's jar: the English labels vanilla shows.
     #[test]
     fn english_labels_with_the_jar_when_present() {
-        let jar = crate::paths::default_jar();
-        let Ok(jar) = crate::assets::JarAssets::open(&jar) else {
+        let Some(jar) = crate::assets::local::jar() else {
             return;
         };
         let t = jar.string_translate();

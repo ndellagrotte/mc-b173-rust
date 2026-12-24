@@ -68,9 +68,6 @@ pub fn set_fullscreen(_window: Mut<Window>, on: bool) {
     js_set_fullscreen(on);
 }
 
-/// A window keeps the full screen without the focus: the browser decides.
-pub const FULLSCREEN_NEEDS_FOCUS: bool = false;
-
 /// Nothing: the text comes with [`PageInput::pasted`]. Reading the clipboard
 /// would make the browser ask the player.
 pub fn clipboard_text(_clipboard: &mut bevy::clipboard::Clipboard) -> Option<String> {

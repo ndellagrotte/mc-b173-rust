@@ -1,4 +1,4 @@
-//! The browser client's [`Storage`] (docs/WEB_PORT_PLAN.md W6): the files in
+//! The game's [`Storage`] (docs/WEB_PORT_PLAN.md W6): the files in
 //! memory, and an ordered queue of the changes that still have to reach the
 //! disk ([`crate::write_queue`]). The game reads and writes at once; the
 //! owner of the disk (`platform::web_storage`) empties the queue when it can.
@@ -26,9 +26,10 @@ use std::sync::Arc;
 
 use mc_sim::save::{Storage, StorageError};
 
-use crate::paths::SAVES_DIR;
-use crate::storage::check;
 use crate::write_queue::{Op, WriteQueue};
+
+/// The saves directory (`new File(mcDataDir, "saves")`, Minecraft.java:237).
+pub const SAVES_DIR: &str = "saves";
 
 /// The storage (module docs). Clones share the files and the queue.
 #[derive(Clone, Default)]
@@ -205,9 +206,7 @@ impl CachedStorage {
         loop {
             let (dir, write) = match c.queue.iter().nth(i)? {
                 Op::Write { path, .. } => (group(path).to_string(), true),
-                Op::Rename { from: path, .. } | Op::Delete { path } => {
-                    (group(path).to_string(), false)
-                }
+                Op::Delete { path } => (group(path).to_string(), false),
             };
             if write && !c.any_under(&dir) {
                 c.queue.discard(i);
@@ -242,6 +241,20 @@ impl CachedStorage {
         if let Some(f) = on_queued {
             f();
         }
+        Ok(())
+    }
+}
+
+fn check(path: &str) -> Result<(), StorageError> {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path
+            .split('/')
+            .any(|c| c.is_empty() || c == ".." || c == ".")
+    {
+        Err(StorageError::InvalidPath(path.to_string()))
+    } else {
         Ok(())
     }
 }
@@ -342,7 +355,6 @@ mod tests {
     fn apply(disk: &mut MemoryStorage, op: &Op<String>) {
         match op {
             Op::Write { path, bytes } => disk.write(path, bytes).unwrap(),
-            Op::Rename { from, to } => disk.rename(from, to).unwrap(),
             Op::Delete { path } => disk.delete(path).unwrap(),
         }
     }

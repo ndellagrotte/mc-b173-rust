@@ -163,14 +163,16 @@ mod tests {
     /// Against the user's `resources/` when present (D8): `13.mus` decodes
     /// to an OGG stream; `where are we now.mus` does not (the vanilla bug).
     #[test]
-    #[allow(clippy::disallowed_methods)]
     fn real_mus_files_when_present() {
-        let dir = crate::paths::default_resources().join("streaming");
-        let Ok(b) = std::fs::read(dir.join("13.mus")) else {
+        let read = |name: &str| {
+            let r = crate::assets::local::resources()?;
+            r.read(&format!("streaming/{name}")).ok()
+        };
+        let Some(b) = read("13.mus") else {
             return;
         };
         assert_eq!(&decode_mus("13.mus", b)[..4], b"OggS");
-        if let Ok(b) = std::fs::read(dir.join("where are we now.mus")) {
+        if let Some(b) = read("where are we now.mus") {
             assert_ne!(&decode_mus("where are we now.mus", b.clone())[..4], b"OggS");
             let mut plain = b;
             MusDecoder::new("where are we now.mus").decode(&mut plain);

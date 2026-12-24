@@ -1,5 +1,5 @@
 //! A world as a zip, the browser client's way in and out for saves
-//! (docs/WEB_PORT_PLAN.md Phase 3; the native client copies folders). The
+//! (docs/WEB_PORT_PLAN.md Phase 3). The
 //! zip holds the world folder, so it unpacks into `.minecraft/saves` and can
 //! be imported again. Nothing here is the browser's own, so it is tested on
 //! the host.
@@ -81,8 +81,7 @@ pub fn read_world(storage: &mut dyn Storage, name: &str) -> Result<Files, Storag
     Ok(out)
 }
 
-/// Checks the world `name` as the folder export does
-/// ([`crate::export::world_digest`]) and zips it. The zip is read back and
+/// Checks the world `name` ([`crate::export::world_digest`]) and zips it. The zip is read back and
 /// compared with the world.
 pub fn export_world_zip(
     storage: &mut dyn Storage,
@@ -170,8 +169,7 @@ mod tests {
     fn round_trip_of_the_fixture_world() {
         let dir =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/save/testworld/world");
-        let mut files = crate::export::read_tree(&dir).unwrap();
-        files.sort();
+        let files = crate::export::tests::read_tree(&dir);
         let zip = zip_world("testWorld", &files).unwrap();
         let (name, read) = read_world_zip("x.zip", zip).unwrap();
         assert_eq!((name.as_str(), &read), ("testWorld", &files));

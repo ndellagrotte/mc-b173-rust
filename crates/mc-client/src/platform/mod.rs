@@ -1,21 +1,20 @@
-//! What differs between the native client and the browser one
-//! (docs/WEB_PORT_PLAN.md): the storage behind the data directory, worlds
-//! taken from and handed to the player, other files for them, the local time
-//! zone, the frame-rate limit's wait, the mouse capture, the full screen, the
-//! clipboard and what a script writes. [`native`] and [`web`] have the same functions; this module
-//! re-exports the target's. `opfs`, the browser's file system, `web_storage`,
-//! the saves in it, and `web_input` are for the browser only.
+//! What the game asks of the page it runs in (docs/WEB_PORT_PLAN.md): the
+//! storage, worlds taken from and handed to the player, other files for them,
+//! the local time zone, the frame-rate limit, the mouse capture, the full
+//! screen, the clipboard and what a script writes. [`web`] does it, with
+//! `opfs`, the browser's file system, `web_storage`, the saves in it, and
+//! `web_input`. `host` has the same functions doing next to nothing, so that
+//! the unit tests run on the host.
 //!
-//! Outside this module only the audio output (`kira_output` and `web_output`
-//! in [`crate::sound`]) and the binary (`mc-app`) look at the target. The
+//! Outside this module only [`crate::sound`]'s output looks at the target. The
 //! clocks need no switch: [`crate::clock`] and [`crate::perf`] use `web-time`,
-//! which is `std::time` on native targets and `performance.now()` /
-//! `Date.now()` in a browser.
+//! which is `std::time` on the host and `performance.now()` / `Date.now()` in
+//! a browser.
 
 #[cfg(not(target_arch = "wasm32"))]
-mod native;
+mod host;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::*;
+pub use host::*;
 
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -69,8 +68,8 @@ pub enum ImportState {
     Cancelled,
     /// It is over.
     Done {
-        /// What the player gave: a folder, or the name of a zip.
-        src: std::path::PathBuf,
+        /// The zip's file name.
+        src: String,
         /// The new world's folder name.
         result: Result<String, crate::import::ImportError>,
     },

@@ -149,7 +149,6 @@ async fn carry_out(storage: &CachedStorage, op: &Op<String>) -> Result<(), Strin
             }
             Ok(())
         }
-        Op::Rename { .. } => unreachable!("CachedStorage queues a write and a delete instead"),
     }
 }
 

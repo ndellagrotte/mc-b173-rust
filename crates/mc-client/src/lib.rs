@@ -7,8 +7,8 @@
 //!
 //! WP-3.1 (this shell): [`game`] (`Minecraft.java`'s loop and lifecycle),
 //! [`timer`], [`settings`], [`input`] / [`keys`], [`camera`] (the camera half
-//! of `EntityRenderer`), [`storage`] (native `Storage`), [`assets`] / [`lang`]
-//! (jar and `resources/`), [`screenshot`], [`script`] (the scripted-input dev
+//! of `EntityRenderer`), [`cached_storage`] (the `Storage`), [`assets`] /
+//! [`lang`] (jar and `resources/`), [`screenshot`], [`script`] (the scripted-input dev
 //! mode), [`import`], [`loading`], [`debug`] (F3 text), [`events`] (messages
 //! for the other client parts), [`app`] (states, the screen slot).
 //!
@@ -37,13 +37,13 @@
 //! item, the screen overlays, `renderItem`; `EntityRenderer.renderHand`).
 //! WP-3.5b: [`render`] (`RenderManager`, every `Render*`, the tile-entity
 //! special renderers, `RenderGlobal.renderEntities`).
-//! WP-4.5: [`export`] (the world export, PLAN_v4 D5: validate, copy,
-//! re-read and compare), its screens in [`gui::menu::export_world`].
+//! WP-4.5: [`export`] (the world export, PLAN_v4 D5: the checks), its screens in [`gui::menu::export_world`].
 //! WP-4.3: [`perf`] (frame-time window, phase timings, start-up
 //! milestones; a project addition).
 //!
-//! Browser client (docs/WEB_PORT_PLAN.md): [`platform`] (what differs from
-//! native), [`instance_zip`] (the player's zipped Prism instance).
+//! Browser client (docs/WEB_PORT_PLAN.md): [`platform`] (what the page
+//! does), [`instance_zip`] (the player's zipped Prism instance),
+//! [`world_zip`] (worlds in and out).
 
 pub mod app;
 pub mod assets;
@@ -68,7 +68,6 @@ pub mod lang;
 pub mod loading;
 pub mod model;
 pub mod particles;
-pub mod paths;
 pub mod perf;
 pub mod platform;
 pub mod render;
@@ -79,7 +78,6 @@ pub mod session;
 pub mod settings;
 pub mod sky;
 pub mod sound;
-pub mod storage;
 pub mod terrain;
 pub mod textures;
 pub mod timer;
@@ -95,74 +93,19 @@ use mc_sim::stats::AchievementMap;
 pub use app::AppState;
 pub use game::{Game, RunTickHook, StartAction};
 
-/// Everything the client needs to start (built by `mc-app` from the command
-/// line).
+/// Everything the client needs to start (built by `mc-app`).
 #[derive(Clone, Debug)]
 pub struct ClientConfig {
-    /// The data directory, jar and `resources/`.
-    pub paths: paths::ClientPaths,
-    /// The opened jar (D8: opening it is the start-up check).
+    /// The opened client jar.
     pub jar: assets::JarAssets,
     /// The `resources/` directory.
     pub resources: assets::ResourcesDir,
-    /// The player name; `None` for `Minecraft.main`'s `"Player" + millis %
-    /// 1000`.
-    pub username: Option<String>,
+    /// The player name. The statistics are filed under it.
+    pub username: String,
     /// Title screen, or straight into a world.
     pub start: StartAction,
     /// The scripted-input dev mode's script.
     pub script: Option<script::Script>,
-}
-
-impl ClientConfig {
-    /// Opens the jar and checks `resources/` (D8: a missing one is an error
-    /// naming the path).
-    pub fn open(
-        paths: paths::ClientPaths,
-        username: Option<String>,
-        start: StartAction,
-        script: Option<script::Script>,
-    ) -> Result<Self, assets::AssetError> {
-        let jar = assets::JarAssets::open(&paths.jar)?;
-        let resources = assets::ResourcesDir::open(&paths.resources)?;
-        Ok(ClientConfig {
-            paths,
-            jar,
-            resources,
-            username,
-            start,
-            script,
-        })
-    }
-
-    /// A configuration from files already in memory (the browser client,
-    /// docs/WEB_PORT_PLAN.md): the client jar's bytes and the resources.
-    pub fn from_memory(
-        jar: Vec<u8>,
-        resources: assets::ResourcesDir,
-        start: StartAction,
-    ) -> Result<Self, assets::AssetError> {
-        let paths = paths::ClientPaths {
-            data_dir: "".into(),
-            jar: "client.jar".into(),
-            resources: "resources".into(),
-        };
-        let jar = assets::JarAssets::from_bytes(&paths.jar, jar).map_err(|reason| {
-            assets::AssetError::Jar {
-                path: paths.jar.clone(),
-                reason,
-            }
-        })?;
-        Ok(ClientConfig {
-            paths,
-            jar,
-            resources,
-            // Always the same: the statistics are filed under it.
-            username: Some("Player".into()),
-            start,
-            script: None,
-        })
-    }
 }
 
 /// The client plugin.
@@ -183,12 +126,10 @@ impl Plugin for ClientPlugin {
         let achievement_map = AchievementMap::parse(&String::from_utf8_lossy(
             c.jar.get(assets::ACHIEVEMENT_MAP_TXT).unwrap_or_default(),
         ));
-        let session = match &c.username {
-            Some(u) => session::Session::new(u, "-"),
-            None => session::Session::offline(clock::current_time_millis()),
-        };
-        let game =
-            Game::new(c.paths.clone(), achievement_map, session).unwrap_or_else(|e| panic!("{e}"));
+        let session = session::Session::new(&c.username, "-");
+        let game = platform::open_storage()
+            .and_then(|storage| Game::new(storage, achievement_map, session))
+            .unwrap_or_else(|e| panic!("{e}"));
         let lang = assets::Lang(c.jar.string_translate());
         app.init_state::<AppState>()
             .add_message::<events::WorldEventMsg>()
@@ -270,7 +211,7 @@ impl Plugin for ClientPlugin {
 #[derive(Resource, Clone, Debug)]
 pub struct StartupAction(pub Option<StartAction>);
 
-/// `startGame`'s last step: the main menu, or the world the command line
+/// `startGame`'s last step: the main menu, or the world the configuration
 /// names (as the world screens would open it). A failure is logged and
 /// leaves the title screen.
 // src: Minecraft.java:295-300
@@ -284,16 +225,6 @@ fn run_startup_action(mut game: NonSendMut<Game>, mut action: ResMut<StartupActi
             Ok(())
         }
         StartAction::World { name, seed } => game.open_world(&name, seed.as_deref()),
-        StartAction::Import { path } => {
-            match import::import_world(&game.paths.data_dir.clone(), &path) {
-                Ok(name) => {
-                    info!("imported {} as saves/{name}", path.display());
-                    game.open_world(&name, None)
-                }
-                // The log names the real file (Gate 3 O4).
-                Err(e) => Err(e.naming_folder(&path).to_string()),
-            }
-        }
     };
     if let Err(e) = r {
         error!("{e}");

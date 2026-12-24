@@ -1,17 +1,16 @@
 //! The browser half of [`crate::platform`].
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bevy::winit::{UpdateMode, WinitSettings};
-use mc_sim::save::{SharedSaveStore, Storage, StorageError};
+use mc_sim::save::{SharedSaveStore, Storage};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::File;
 
 pub use super::web_input::{
-    FULLSCREEN_NEEDS_FOCUS, capture_mouse, clipboard_text, set_fullscreen, show_capture_hint,
-    take_page_input,
+    capture_mouse, clipboard_text, set_fullscreen, show_capture_hint, take_page_input,
 };
 use super::web_storage::storage;
 pub use super::web_storage::{WorldFiles, read_world_files, take_leaving};
@@ -29,8 +28,7 @@ extern "C" {
     fn limit_frames(rate: u32);
     fn script_output(path: &str, bytes: &[u8]);
     /// The JSON text of `window.mcScript`, which only a test can set
-    /// (`page.js`): a script ([`crate::script`]) with what native takes from
-    /// its command line.
+    /// (`page.js`): a script ([`crate::script`]), and what to start it with.
     pub fn page_script() -> Option<String>;
     /// Tells the test that the script is through.
     pub fn script_done();
@@ -38,23 +36,9 @@ extern "C" {
 
 /// The game's storage: the browser's private file system. The page has
 /// started it ([`super::web_storage::start_storage`]).
-pub fn open_storage(_data_dir: &Path) -> Result<Box<dyn Storage>, String> {
+pub fn open_storage() -> Result<Box<dyn Storage>, String> {
     Ok(Box::new(storage().ok_or("the storage has not started")?))
 }
-
-/// Nothing to wait for: the page goes on writing by itself, and says so if
-/// it cannot.
-pub fn flush_writes() -> Result<(), StorageError> {
-    Ok(())
-}
-
-/// Whether worlds come and go as zips, by the browser's file dialog and
-/// downloads, instead of folders the player names.
-pub const WORLDS_AS_ZIPS: bool = true;
-
-/// Whether the title screen has no Quit Game button: a page has nothing to quit
-/// to. Vanilla left it out in its browser applet.
-pub const HIDE_QUIT_BUTTON: bool = true;
 
 /// Where the first-run setup keeps the files of `resources/`, by resource name,
 /// in the browser's private file system ([`opfs`]). The records among them are
@@ -76,14 +60,14 @@ impl WorldImport {
     }
 }
 
-/// Lets the player choose a zipped world and imports it (`src` is not used).
-pub fn import_world(_data_dir: &Path, _src: &Path) -> WorldImport {
+/// Lets the player choose a zipped world and imports it.
+pub fn import_world() -> WorldImport {
     let state = Arc::new(Mutex::new(None));
     let import = WorldImport(state.clone());
     spawn_local(async move {
         let new = match pick_file(".zip,application/zip").await.dyn_into::<File>() {
             Ok(zip) => ImportState::Done {
-                src: PathBuf::from(zip.name()),
+                src: zip.name(),
                 result: import_zip(&zip).await,
             },
             Err(_) => ImportState::Cancelled,
@@ -110,7 +94,7 @@ pub fn import_world_files(
     name: &str,
     files: Vec<(String, Vec<u8>)>,
 ) -> Result<String, ImportError> {
-    let storage = open_storage(Path::new("")).map_err(ImportError::Write)?;
+    let storage = open_storage().map_err(ImportError::Write)?;
     import_files(storage, &sanitize_folder_name(name), files)
 }
 
@@ -121,22 +105,12 @@ pub fn delete_world(name: &str) {
     }
 }
 
-/// Exports the world folder `name` as a zip the browser downloads (`target`
-/// is not used). Its files have been read ([`read_world_files`]).
-pub fn export_world(
-    store: &SharedSaveStore,
-    _data_dir: &Path,
-    name: &str,
-    _target: &Path,
-) -> Result<ExportReport, ExportError> {
+/// Exports the world folder `name` as a zip the browser downloads. Its files
+/// have been read ([`read_world_files`]).
+pub fn export_world(store: &SharedSaveStore, name: &str) -> Result<ExportReport, ExportError> {
     let (report, zip) = export_world_zip(store.borrow_mut().storage.as_mut(), name)?;
     save_file(&report.path, &zip).map_err(ExportError::Write)?;
     Ok(report)
-}
-
-/// Nothing to make: [`save_file`] downloads.
-pub fn create_dir(_dir: &Path) -> Result<(), String> {
-    Ok(())
 }
 
 /// Hands the player a finished file: a download under `path`'s file name.
@@ -200,8 +174,7 @@ pub fn local_time(millis: i64) -> LocalTime {
 
 /// The frame-rate limit ([`crate::terrain::power_saver_sleep`]). A page
 /// cannot sleep, so while `limited` it leaves out animation frames instead, to
-/// have 40 a second. `sleep_ms`, the native sleep, is not used (so neither is
-/// its 10 ms menu quirk).
+/// have 40 a second.
 ///
 /// The event loop itself always runs once per animation frame, also without
 /// the focus: a timer would leave no frame to save in when the page goes
@@ -232,11 +205,6 @@ pub fn sound_log_wanted() -> bool {
 /// nanoseconds ([`crate::terrain`], "Without threads"). A page has one thread,
 /// and what is left of a 60 Hz frame is for drawing it.
 pub const MESH_SLICE: Option<i64> = Some(8_000_000);
-
-/// The zlib level chunks are saved at. An autosave deflates up to 24 chunks
-/// on the page's only thread. This level takes a third of the default's time
-/// and makes files a third larger (docs/PERF.md §9).
-pub const CHUNK_ZLIB_LEVEL: u32 = 2;
 
 /// Whether the performance counters are to be logged ([`crate::perf::perf_log`]),
 /// to the browser's console: `?perf-log` in the address.

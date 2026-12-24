@@ -1,14 +1,11 @@
 //! Performance counters (WP-4.3, a project addition with no vanilla
 //! counterpart): the frame-time distribution over the last
 //! [`WINDOW`] frames, the time of the client's main per-frame phases, the
-//! start-up milestones, and the native storage's write counters.
+//! start-up milestones.
 //!
 //! - **Frame time** is the wall time between the starts of two consecutive
-//!   app updates ([`perf_frame_start`] in `First`): with vsync off
-//!   (`PresentMode::AutoNoVsync`, the default since WP-4.9, as vanilla's)
-//!   it is the real frame time, plus the 40 fps sleep at "Power saver";
-//!   with `mc_b173 --vsync on` it is capped at the display's refresh, and
-//!   a compositor may still pace a hidden or covered window.
+//!   app updates ([`perf_frame_start`] in `First`). A browser runs them at
+//!   the display's refresh rate at most.
 //! - **Update time** is the main schedule's wall time in one frame, from
 //!   `First` to `Last` ([`perf_frame_end`]): the CPU work of a frame on the
 //!   main thread, without the wait for the render thread and the display
@@ -23,7 +20,7 @@
 //!   `main`) and [`perf_milestones`]: the first title-screen frame and the
 //!   first in-game frame.
 //!
-//! The numbers reach the `dump_debug` dev action (`perf`, `storage`) and the
+//! The numbers reach the `dump_debug` dev action (`perf`) and the
 //! F3 screen's right column, prefixed `[rust]` ([`PerfStats::f3_lines`]):
 //! from row 5 (y = 52) down, below the rows of the left column's five lines
 //! (GuiIngame.java:172-176, y = 2 to 42), so they share no row with vanilla

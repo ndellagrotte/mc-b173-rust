@@ -67,10 +67,10 @@ use super::batch::GuiGl;
 use super::screen::{Screen, ScreenCtx};
 use crate::lang::StringTranslate;
 
-/// `Minecraft.hideQuitButton`: true in vanilla's browser applet, and so in the
-/// browser client.
+/// `Minecraft.hideQuitButton`: true in vanilla's browser applet, and so here. A
+/// page has nothing to quit to.
 // src: Minecraft.java:123, :177-179
-pub use crate::platform::HIDE_QUIT_BUTTON;
+pub const HIDE_QUIT_BUTTON: bool = true;
 
 /// A stat's `statName` as Java builds it from the lang table
 /// (`StatCollector.translateToLocal`, StatBase.java's constructors).

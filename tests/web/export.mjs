@@ -40,7 +40,7 @@ try {
       { action: "wait", ticks: 60 },
       { action: "screenshot", path: "page.png" },
       { action: "wait", ticks: 10 },
-      { action: "export_world", name: "Travels", path: "exports", report: "r.json" },
+      { action: "export_world", name: "Travels", report: "r.json" },
     ],
   });
   if (!JSON.parse(files.get("r.json")).ok) throw new Error(files.get("r.json").toString());

@@ -2,7 +2,7 @@
 //! `EnumOptions` (EnumOptions.java) and `EnumOptionsMappingHelper`
 //! (EnumOptionsMappingHelper.java): the options and `options.txt`.
 //!
-//! `options.txt` lives in the data directory and goes through the native
+//! `options.txt` goes through the
 //! [`Storage`](mc_sim::save::Storage) ([`load_options`], [`save_options`]);
 //! the text conversion itself is [`GameSettings::load_options_text`] /
 //! [`GameSettings::save_options_text`], which keep Java's formatting
@@ -666,7 +666,7 @@ fn read_lines(text: &str) -> Vec<&str> {
 }
 
 /// The `options.txt` storage path (`new File(mcDataDir, "options.txt")`,
-/// GameSettings.java:67): at the storage root, which is the data directory.
+/// GameSettings.java:67): at the storage root.
 pub const OPTIONS_FILE: &str = "options.txt";
 
 /// `new GameSettings(mc, dataDir)`: the defaults, then `loadOptions()` when

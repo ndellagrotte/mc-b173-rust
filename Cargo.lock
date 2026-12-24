@@ -3130,7 +3130,6 @@ dependencies = [
  "image",
  "js-sys",
  "kira",
- "libc",
  "log",
  "mc-core",
  "mc-sim",

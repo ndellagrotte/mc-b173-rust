@@ -1,7 +1,7 @@
 //! `ScreenShotHelper` (ScreenShotHelper.java): F2 saves the window as
-//! `<data dir>/screenshots/<yyyy-MM-dd_HH.mm.ss>[_N].png` (local time, the
-//! first free `_2`, `_3`, … suffix) and returns the chat line
-//! `"Saved screenshot as <name>"`.
+//! `<yyyy-MM-dd_HH.mm.ss>.png` (local time) and returns the chat line
+//! `"Saved screenshot as <name>"`. The browser downloads it, and picks another
+//! name itself (vanilla: `_2`, `_3`, …) when there is such a file already.
 //!
 //! The pixels come from Bevy's screenshot API ([`Screenshot`], saved by an
 //! observer when the frame is captured) instead of `glReadPixels`; the image
@@ -70,28 +70,6 @@ pub fn utc_time(secs: i64) -> LocalTime {
     }
 }
 
-/// `saveScreenshot`'s file choice: `dir/<date>.png`, else
-/// `dir/<date>_2.png`, `_3`, … whichever does not exist yet (`var3.mkdir()`
-/// is the caller's).
-// src: ScreenShotHelper.java:37-41
-pub fn screenshot_file(dir: &Path, date: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
-    let mut var6 = 1;
-    loop {
-        let var5 = dir.join(format!(
-            "{date}{}.png",
-            if var6 == 1 {
-                String::new()
-            } else {
-                format!("_{var6}")
-            }
-        ));
-        if !exists(&var5) {
-            return var5;
-        }
-        var6 += 1;
-    }
-}
-
 /// Screenshots requested and not yet written (the scripted mode waits for
 /// zero before going on).
 #[derive(Resource, Clone, Debug, Default)]
@@ -146,20 +124,11 @@ pub fn take_screenshot(
 pub fn save_screenshot(
     commands: &mut Commands,
     pending: &PendingScreenshots,
-    data_dir: &Path,
     now_millis: i64,
 ) -> String {
-    let var3 = data_dir.join("screenshots");
-    if let Err(e) = platform::create_dir(&var3) {
-        return format!("Failed to save: {e}");
-    }
     let var4 = format_date(platform::local_time(now_millis));
-    let var5 = screenshot_file(&var3, &var4, |p| p.exists());
-    let name = var5
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    take_screenshot(commands, pending, var5, platform::save_file);
+    let name = format!("{var4}.png");
+    take_screenshot(commands, pending, PathBuf::from(&name), platform::save_file);
     format!("Saved screenshot as {name}")
 }
 
@@ -173,15 +142,5 @@ mod tests {
         assert_eq!(format_date(t), "2026-10-07_03.04.05");
         assert_eq!(format_date(utc_time(0)), "1970-01-01_00.00.00");
         assert_eq!(format_date(utc_time(951_782_400)), "2000-02-29_00.00.00");
-    }
-
-    #[test]
-    fn suffixes_skip_existing_files() {
-        let dir = Path::new("/s");
-        let taken = ["/s/d.png", "/s/d_2.png"];
-        let f = screenshot_file(dir, "d", |p| taken.iter().any(|t| Path::new(t) == p));
-        assert_eq!(f, PathBuf::from("/s/d_3.png"));
-        let f = screenshot_file(dir, "e", |_| false);
-        assert_eq!(f, PathBuf::from("/s/e.png"));
     }
 }

@@ -435,7 +435,7 @@ mod tests {
     /// A click of the user's `resources/`, when present (D8), decodes.
     #[test]
     fn a_real_sound_decodes_when_present() {
-        let Ok(res) = ResourcesDir::open(&crate::paths::default_resources()) else {
+        let Some(res) = crate::assets::local::resources() else {
             return;
         };
         let click = SoundPoolEntry {
