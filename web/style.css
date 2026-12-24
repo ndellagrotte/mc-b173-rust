@@ -36,6 +36,15 @@ body {
   display: none;
 }
 
+/* Below the centred #status. */
+#progress {
+  position: fixed;
+  top: calc(50% + 2rem);
+  left: 50%;
+  translate: -50%;
+  width: min(20rem, 100% - 4rem);
+}
+
 /* Over the game, which goes on under it. */
 #notice {
   position: fixed;

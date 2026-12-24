@@ -25,7 +25,8 @@ use mc_sim::world::World;
 use crate::assets::JarAssets;
 use crate::fog::FogState;
 use crate::gl_material::{
-    GlBlend, GlKey, GlMaterial, TessBatch, anaglyph, jar_texture, order, tess_color,
+    GlBlend, GlKey, GlMaterial, GlParams, TessBatch, anaglyph, jar_texture, order, set_params,
+    tess_color,
 };
 use crate::sky::ViewInfo;
 
@@ -380,8 +381,12 @@ pub fn apply_clouds(
     }
     for (_, mh) in &h.materials {
         if let Some(mut m) = materials.get_mut(mh) {
-            m.params.fog = fog.world.to_vec4();
-            m.params.fog_color = Vec4::new(fog.color[0], fog.color[1], fog.color[2], 1.0);
+            let want = GlParams {
+                fog: fog.world.to_vec4(),
+                fog_color: Vec4::new(fog.color[0], fog.color[1], fog.color[2], 1.0),
+                ..m.params
+            };
+            set_params(&mut m, want);
         }
     }
 }

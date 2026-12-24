@@ -49,6 +49,7 @@ use std::collections::BTreeMap;
 use bevy::asset::AssetEvent;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{CameraOutputMode, ClearColorConfig, ScalingMode};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
@@ -285,6 +286,7 @@ pub fn spawn_gui_cameras(mut commands: Commands) {
     for (i, layer) in GuiLayer::ALL.into_iter().enumerate() {
         commands.spawn((
             Camera3d::default(),
+            Tonemapping::None,
             Camera {
                 order: GUI_CAMERA_ORDER + i as isize,
                 clear_color: ClearColorConfig::None,

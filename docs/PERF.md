@@ -525,3 +525,102 @@ Everything is under `build/screens/wp43/` (git-ignored):
 | `scripts/appprof/`, `scripts/fold.py` | The client sampler (folded stacks per thread) |
 | `bin/` | The binaries measured (`base_dev`, `final_dev`, `final_dist`, `70cdb29_dev`) |
 | `m1_*`, `m2_*` | The dumps behind §4 |
+
+## 9. The browser client (`WEB_PORT_PLAN.md` Phase 6)
+
+Measured 2026-12-22 and 23 in Firefox 162 on the dev machine (Asahi Linux, 8
+cores, 7.5 GB of memory, 60 Hz), in a real window of 854×480 CSS pixels at a
+pixel ratio of 1.5, F3 closed. No other browser or machine was tried.
+
+"Work" is the main thread's time per frame, the game's and Bevy's rendering
+together. "Missed" is the share of frames that came more than 25 ms after the
+one before, so at least one refresh of the display was skipped.
+
+### 9.1 Before and after
+
+Walking for 9 seconds at Normal distance, soon after the world has loaded:
+
+| | Before (`c8ba7fb`) | After |
+|---|---|---|
+| `testWorld`, work per frame, p95 / max | 24 / 87 ms | 12.6 / 30 ms |
+| Seed 123, work per frame, p95 / max | not measured | 14.6 / 29 ms |
+| Sections rebuilt per second | about 75 | about 360 |
+| Frames missed | not measured | 0.7% and 1.1% |
+
+"Before" had F3 open, which costs time itself, so part of that difference is
+not ours. At Far, "after" is the same: p95 12.6 and 13.3 ms. Other builds of the
+same code missed up to 2.7% of frames, so the last row varies from run to run.
+
+### 9.2 Against the targets
+
+| Target | Result | |
+|---|---|---|
+| Frame time at Normal, walking, p95: 16.7 ms or less | Work: 12.6 and 14.6 ms. Time between frames: 19.1 and 18.0 ms | Met for the work, just missed by the clock: about 1% of frames skip a refresh, and the rest arrive 1 to 3 ms early or late |
+| Longest frame during autosave or chunk generation: 50 ms or less | 4 minutes of exploring seed 123, after the loading screen: one frame over, 54.6 ms | Just missed |
+| Memory after 30 minutes: under 1 GB | WebAssembly memory 408 MB. The tab's whole process takes about 350 MB more than that | Met for the tab. The whole browser is over 1 GB from the start: an empty Firefox takes 816 MB here |
+| Memory level | Level while the player stays in explored land. Exploring adds about 20 MB a minute, at Normal and at Far | Missed, as vanilla does: see below |
+| Compressed download: 6 MB or less with Brotli | 5.0 MB with Brotli 11, 5.9 with Brotli 9, 8.7 with gzip (19 before) | Met |
+
+The owner confirmed these targets and accepted the misses on 2026-12-23.
+
+- **In the 4-minute walk** the p95 of the work is 12.5 to 14.5 ms in each half
+  minute but the last two, where it is 18 ms although the player hardly gets on
+  and few sections are rebuilt. The cause was not looked for.
+- **The frame at the end of the loading screen** takes 140 to 170 ms. It is not
+  counted above.
+- **Memory grows with the land explored** because Beta 1.7.3 never unloads a
+  chunk in single player, and neither does the port, on any platform. Unloading
+  would change the simulation. In the 30-minute run the player explored for 13.5
+  minutes at Far, fell into a pit and stayed there: 118 to 408 MB, then exactly
+  408 MB to the end. Thirty minutes of nothing but exploring at Far would come
+  to about 750 MB of WebAssembly memory; that is an extrapolation.
+- That run used an earlier build, with LTO and before the change of the zlib
+  level. Its frame times are not used, because builds were running beside it.
+
+### 9.3 What was changed
+
+| Change | Effect |
+|---|---|
+| Sections are meshed inside `updateRenderers`, until 8 ms after the frame's start (`terrain`, "Without threads") | About five times as many sections per second, and no unbounded work after the frame |
+| Only the Bevy features in use; no GPU light clustering, no prepass | Clustering alone was 13% of the time spent in systems. `.wasm` 118.6 to 67.8 MB |
+| Sections have a fixed bounding box, and their meshes are not kept after the upload | Finding the exact boxes was 17% of the time. Memory while walking on seed 123: level at 121 MB |
+| `GlMaterial` parameters are written only when they change | About 5% |
+| Chunks are saved at zlib level 2 in the browser; native stays at 6 | Deflate was 94% of an autosave. Longest simulation step 50 to 25 ms, files about a third larger |
+| `mc-app/src/web.rs` calls `__wasm_call_ctors` itself | None in this build; see §9.4 |
+
+Native gets the second, third and fourth as well. Its picture is unchanged: three
+still scenes differ from the old build's by no more than the old build's runs
+differ from each other (water, clouds and animals move).
+
+A Web Worker for meshing (item 4 of the plan) was not built. Neither of the two
+missed time targets is caused by meshing.
+
+### 9.4 The published build
+
+| Build | `.wasm` | gzip 9 | Brotli 9 | Brotli 11 |
+|---|---|---|---|---|
+| `release`, as `trunk serve` makes it | 67.8 MB | 11.1 MB | 6.9 MB | |
+| **`release` + `wasm-opt -O3`: `trunk build --release`** | 31.5 MB | 8.7 MB | 5.9 MB | 5.0 MB |
+| The same with LTO | 28.0 MB | 7.4 MB | 5.1 MB | 4.3 MB |
+
+- **All three run equally fast** (seed 123, walking, p95 of the work 13.9 to 14.9
+  ms).
+- **LTO is not used.** It saves 0.7 MB of the download, but its link needs over
+  4.6 GB of memory. On the dev machine that ran out three times out of seven,
+  once with nothing else building. A release server with 16 GB could turn it on.
+- **With LTO, the constructors matter.** The game was at first much slower: 29%
+  of frames missed. If a program never calls `__wasm_call_ctors`, the linker
+  makes every call from JavaScript into it run all static constructors, and Bevy
+  has thousands, which register its reflected types. They were on the stack in
+  35% of the profile's samples. `web.rs` now calls the function once at the
+  start, as the `inventory` crate's documentation advises, which stops that.
+- **SIMD** (`+simd128`) made no difference to speed and 2% to size, so it is
+  off.
+- **The progress bar** needs the size of the file. Trunk writes the size from
+  before `wasm-opt`, so the hook `web/wasm-size.sh` corrects it.
+
+### 9.5 Measuring again
+
+`?perf-log` in the page's address (native: `MC_PERF_LOG=1`) logs a line of
+counters every 5 seconds. The scripts that drove Firefox are not in the
+repository.

@@ -47,11 +47,13 @@ cargo clippy --workspace -- -Dwarnings
 ```
 
 The browser client (in progress, `docs/WEB_PORT_PLAN.md`) needs
-[trunk](https://trunkrs.dev) and a browser with WebGPU: `trunk serve --release`,
-then http://localhost:8080. On the first visit it asks for your zipped Prism
+[trunk](https://trunkrs.dev) and a browser with WebGPU: `trunk serve`, then
+http://localhost:8080. On the first visit it asks for your zipped Prism
 `b1.7.3` instance folder and stores its sounds in the browser. Worlds are saved
 in the browser, for one tab at a time; the world screen imports and exports them
-as zips. Clearing the site's data deletes them.
+as zips. Clearing the site's data deletes them. `trunk build --release` writes the
+page to publish to `dist/web`; have the host compress it (Brotli), which makes
+the download about a sixth of its size.
 
 Add `--features dev` to `cargo run` for Bevy dynamic linking during development.
 

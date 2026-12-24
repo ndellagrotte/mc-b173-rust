@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 5 done, 2026-12-22; nobody has listened to Phase 5 yet. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** Phases 0 to 6 done, 2026-12-23; nobody has listened to Phase 5 yet. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -203,14 +203,28 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 4. **Only if targets are missed:** move `build_section` to a Web Worker by message passing. `ChunkSnapshot` is already a self-contained copy.
 5. **Download size:** replace Bevy's broad `2d`/`3d`/`ui` features with the ones used, run `wasm-opt`, serve Brotli, show a progress bar.
 
-| Proposed target (Phase 0 test machine) | Value |
+| Target (Phase 0 test machine; confirmed by the owner, 2026-12-23) | Value |
 |---|---|
 | Frame time at Normal distance, walking, p95 | 16.7 ms or less |
 | Longest frame during autosave or chunk generation | 50 ms or less |
 | Memory after 30 minutes of play | Under 1 GB and level |
-| Compressed download | Set after the first `wasm-opt` build |
+| Compressed download | 6 MB or less with Brotli |
 
 **Exit:** targets met, or the misses recorded in `PERF.md` with your approval.
+
+**Results (2026-12-23)**
+
+- **Pass:** the owner confirmed the targets and accepted the three misses below. All figures are in `PERF.md` §9, from Firefox 162 on the dev machine only.
+- **Frame time:** the work per frame is 12.6 to 14.6 ms at p95. The time between frames is 18.0 to 19.1 ms, because about 1% of frames skip a refresh of the display. *Just missed, if the target means the time between frames.*
+- **Longest frame:** one frame of 54.6 ms in 4 minutes of exploring; all others are under 50 ms. *Just missed.* The frame that ends the loading screen takes about 160 ms and is not counted.
+- **Memory:** 408 MB of WebAssembly memory after 30 minutes, and level while the player stays in explored land. Exploring adds about 20 MB a minute, since vanilla never unloads a chunk in single player. *"Level" is missed, and can only be met by leaving vanilla's behaviour.*
+- **Download:** 5.0 MB with Brotli 11, 8.7 MB with gzip (19 MB before). Met. Serving Brotli is up to the host, so it belongs to owner item 1.
+- **Changed from item 2:** there is no separate queue. `updateRenderers` already picks the nearest sections first, so on the web it meshes them on the spot, until 8 ms into the frame.
+- **Item 4, the Web Worker, was not needed:** meshing causes neither of the two misses in time.
+- **Found on the way:** autosaves spent 94% of their time in zlib, so the browser saves chunks at level 2. The files are about a third larger, and the real client reads zlib of any level. LTO is not used: it ran the dev machine out of memory, for 0.7 MB.
+- **A failed download** of the game now shows a message. Trunk would have hidden the error once the progress bar was in.
+- **For Phase 7:** trunk writes absolute addresses, so the page only works at the root of a site. `public_url` in `Trunk.toml` changes that.
+- **Not checked:** other browsers and machines, a frame rate above 60 Hz, 30 minutes of nothing but exploring, and exporting a world saved at level 2 to the real client.
 
 ### Phase 7: Gate W, then retire native
 
@@ -258,5 +272,5 @@ CI has no Mojang files, so browser tests that need the jar run locally; CI cover
 | # | Decide | By |
 |---|---|---|
 | 1 | **Where to host, and whether publicly.** `PLAN_v4.md` §7 relies on the repository being private, because the code is transcribed from decompiled source. A public page distributes that code in compiled form | Before any public deploy |
-| 2 | Confirm the performance targets | Start of Phase 6 |
+| 2 | Confirm the performance targets. **Confirmed 2026-12-23**, with 6 MB for the download | Start of Phase 6 |
 | 3 | Approve Gate W and the removal of native | Phase 7 |

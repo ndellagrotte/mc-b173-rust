@@ -338,7 +338,8 @@ policy), `snapshot.rs` (what a mesh job reads).
   per frame without a frame-rate limit, repeated until the limit's time is
   up with one (1/120 or 1/40 s from `renderEndNanoTime`, taken at the start
   of the frame: `terrain::mark_render_end` docs). The near ones are meshed at once, the far one on Bevy's
-  `AsyncComputeTaskPool`. No separate chunk load/unload trigger: as
+  `AsyncComputeTaskPool`; in a browser, which has no other threads, all of
+  them at once, until 8 ms into the frame (`terrain` docs, "Without threads"). No separate chunk load/unload trigger: as
   `ChunkCache` does, a rebuild loads (or generates) the 3×3 chunks around
   its section first, and blocks a populator writes into a neighbour arrive
   as marks.
@@ -1196,6 +1197,9 @@ are drawn.
   `Gui` = the screen and HUD draws, `GuiFlush` = `flush_gui`, `Sky` = sky,
   clouds, weather, fog and selection, `Hand`). A new system that should
   count toward a phase adds that line.
+- `MC_PERF_LOG=1`, or `?perf-log` in the page's address, logs `perf: {json}`
+  every 5 seconds: the same figures for the frames since the last line, and
+  the terrain counters. F3 costs time itself; this does not.
 - `dump_debug` also writes `perf` (`frame`, `update`, `phases.<name>`: each
   `n`, `min_ms`, `avg_ms`, `p95_ms`, `max_ms`; `startup`: `plugin_built_ms`,
   `title_ms`, `in_game_ms`, from the process start) and `storage` (the

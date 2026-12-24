@@ -1,8 +1,13 @@
-# The browser client (docs/WEB_PORT_PLAN.md): `trunk serve --release`, then
-# http://localhost:8080.
+# The browser client (docs/WEB_PORT_PLAN.md): `trunk serve`, then
+# http://localhost:8080. `trunk build --release` makes the one to publish.
 [build]
 target = "web/index.html"
 dist = "dist/web"
 
 [watch]
 watch = ["web", "crates", "Cargo.toml"]
+
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["web/wasm-size.sh"]

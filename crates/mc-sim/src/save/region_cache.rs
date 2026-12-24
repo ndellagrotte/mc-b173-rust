@@ -47,10 +47,23 @@ pub fn region_file_path(world_dir: &str, chunk_x: i32, chunk_z: i32) -> String {
 
 /// `RegionFileCache` (RegionFileCache.java:13): open [`RegionFile`]s by
 /// storage path.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct RegionFileCache {
     /// `cache`, keyed by the region file's path.
     cache: BTreeMap<String, RegionFile>,
+    /// The zlib level [`Self::write_chunk`] deflates at (a project addition):
+    /// vanilla's default unless the client wants cheaper saves and larger
+    /// files. What is stored reads back the same.
+    pub zlib_level: u32,
+}
+
+impl Default for RegionFileCache {
+    fn default() -> Self {
+        RegionFileCache {
+            cache: BTreeMap::new(),
+            zlib_level: mc_nbt::DEFAULT_LEVEL,
+        }
+    }
 }
 
 impl RegionFileCache {
@@ -179,10 +192,12 @@ impl RegionFileCache {
         nbt: &[u8],
         now_millis: i64,
     ) -> Result<RegionWrite, RegionError> {
+        let level = self.zlib_level;
         let region = self.create_or_load_region_file(storage, world_dir, chunk_x, chunk_z)?;
         let mut stream = region
             .get_chunk_data_output_stream(chunk_x & 31, chunk_z & 31)
             .expect("local chunk coordinates are masked into 0..32");
+        stream.set_level(level);
         std::io::Write::write_all(&mut stream, nbt).expect("in-memory write");
         stream.close(region, storage, now_millis)
     }

@@ -60,9 +60,18 @@ pub fn decompress_gzip(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// zlib's default compression level.
+pub const DEFAULT_LEVEL: u32 = 6;
+
 /// Zlib-compresses `data` (default level, like `DeflaterOutputStream`).
 pub fn compress_zlib(data: &[u8]) -> Vec<u8> {
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    compress_zlib_at(data, DEFAULT_LEVEL)
+}
+
+/// Zlib-compresses `data` at a level from 0 (stored) to 9 (smallest). Every
+/// level decompresses alike.
+pub fn compress_zlib_at(data: &[u8], level: u32) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(level));
     encoder.write_all(data).expect("in-memory write");
     encoder.finish().expect("in-memory write")
 }

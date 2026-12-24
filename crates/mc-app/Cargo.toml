@@ -24,7 +24,6 @@ winit = { workspace = true, features = ["wayland-dlopen"] }
 image.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# `webgpu` takes precedence over `webgl2`, which `2d`/`3d`/`ui` bring in.
 bevy = { workspace = true, features = ["web", "webgpu"] }
 console_error_panic_hook = "0.1"
 js-sys = "0.3"

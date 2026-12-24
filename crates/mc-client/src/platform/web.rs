@@ -213,3 +213,19 @@ pub fn page_parameter(name: &str) -> bool {
 pub fn sound_log_wanted() -> bool {
     page_parameter("sound-log")
 }
+
+/// How long after its start a frame may go on rebuilding terrain sections, in
+/// nanoseconds ([`crate::terrain`], "Without threads"). A page has one thread,
+/// and what is left of a 60 Hz frame is for drawing it.
+pub const MESH_SLICE: Option<i64> = Some(8_000_000);
+
+/// The zlib level chunks are saved at. An autosave deflates up to 24 chunks
+/// on the page's only thread. This level takes a third of the default's time
+/// and makes files a third larger (docs/PERF.md §9).
+pub const CHUNK_ZLIB_LEVEL: u32 = 2;
+
+/// Whether the performance counters are to be logged ([`crate::perf::perf_log`]),
+/// to the browser's console: `?perf-log` in the address.
+pub fn perf_log_wanted() -> bool {
+    page_parameter("perf-log")
+}

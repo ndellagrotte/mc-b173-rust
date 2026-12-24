@@ -67,6 +67,7 @@ mod tests;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::camera::{CameraOutputMode, ClearColorConfig};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::message::MessageCursor;
 use bevy::math::{Mat4, Vec3, Vec4};
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -633,6 +634,7 @@ pub struct HandPool {
 pub fn spawn_hand_camera(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
+        Tonemapping::None,
         Camera {
             order: HAND_CAMERA_ORDER,
             clear_color: ClearColorConfig::None,

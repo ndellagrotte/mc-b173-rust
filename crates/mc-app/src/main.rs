@@ -18,6 +18,7 @@ use web as target;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::asset::AssetMetaCheck;
+use bevy::pbr::PbrPlugin;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use mc_client::{ClientConfig, ClientPlugin};
@@ -51,6 +52,12 @@ fn app(config: ClientConfig, window: Window, plugins: PluginGroupBuilder) -> App
                 })
                 .set(AssetPlugin {
                     meta_check: AssetMetaCheck::Never,
+                    ..default()
+                })
+                // The client's materials have no prepass and are not deferred.
+                .set(PbrPlugin {
+                    prepass_enabled: false,
+                    add_default_deferred_lighting_plugin: false,
                     ..default()
                 })
                 // GL compiles what a frame draws inside that frame: no

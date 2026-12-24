@@ -88,6 +88,7 @@ pub mod world_zip;
 pub mod write_queue;
 pub mod zip_files;
 
+use bevy::light::cluster::{ClusterConfig, GlobalClusterSettings};
 use bevy::prelude::*;
 use mc_sim::stats::AchievementMap;
 
@@ -208,6 +209,12 @@ impl Plugin for ClientPlugin {
         // Every camera composites in sRGB, as the world camera
         // (camera::spawn_camera): GL's byte-space blending (WP-3.7b).
         app.register_required_components::<Camera, bevy::camera::CompositingSpace>();
+        // Bevy lights nothing here: one light cluster per view, and no compute
+        // passes to fill it (docs/PERF.md §9).
+        app.register_required_components_with::<Camera, ClusterConfig>(|| ClusterConfig::Single)
+            .add_systems(Startup, |mut s: ResMut<GlobalClusterSettings>| {
+                s.gpu_clustering = None;
+            });
         for hook in RunTickHook::ALL {
             app.init_schedule(hook);
         }

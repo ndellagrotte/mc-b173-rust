@@ -32,7 +32,7 @@
 //! window (427 scaled pixels). The frame and update lines give
 //! min/avg/p95/max of the last [`WINDOW`] frames; the phase lines give the
 //! phases' means ([`Phase::short`] names). Nothing here changes what the
-//! game draws without F3.
+//! game draws without F3. [`perf_log`] writes them to the log when asked.
 
 #![allow(clippy::disallowed_types)]
 
@@ -45,6 +45,8 @@ use web_time::Instant;
 
 use crate::app::AppState;
 use crate::clock;
+use crate::platform;
+use crate::terrain::TerrainStats;
 
 /// How many frames the statistics cover.
 pub const WINDOW: usize = 600;
@@ -350,6 +352,37 @@ pub fn perf_milestones(
     }
 }
 
+/// How often [`perf_log`] writes, in nanoseconds.
+const LOG_INTERVAL: i64 = 5_000_000_000;
+
+/// The perf log ([`platform::perf_log_wanted`]): every 5 seconds one line of
+/// JSON with the frames since the last one and the terrain's counters. It
+/// starts the window again, so F3 then covers those frames only.
+pub fn perf_log(
+    mut stats: ResMut<PerfStats>,
+    terrain: Res<TerrainStats>,
+    mut last: Local<Option<i64>>,
+) {
+    let now = clock::nano_time();
+    let start = *last.get_or_insert(now);
+    if now - start < LOG_INTERVAL {
+        return;
+    }
+    *last = Some(now);
+    let mut line = stats.to_json();
+    line["terrain"] = terrain.to_json();
+    info!("perf: {line}");
+    let PerfStats {
+        frames,
+        updates,
+        phases,
+        ..
+    } = &mut *stats;
+    frames.clear();
+    updates.clear();
+    phases.iter_mut().for_each(VecDeque::clear);
+}
+
 /// Registers the counters ([`crate::ClientPlugin`]).
 pub fn build(app: &mut App) {
     let stats = PerfStats {
@@ -359,6 +392,9 @@ pub fn build(app: &mut App) {
     app.insert_resource(stats)
         .add_systems(First, perf_frame_start)
         .add_systems(Last, (perf_milestones, perf_frame_end).chain());
+    if platform::perf_log_wanted() {
+        app.add_systems(Last, perf_log.after(perf_frame_end));
+    }
 }
 
 #[cfg(test)]

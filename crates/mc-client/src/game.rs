@@ -478,6 +478,7 @@ impl Game {
             StatFileWriter::open(&mut *fs, "", &session.username, &achievement_map)
                 .map_err(|e| format!("cannot read the stats: {e}"))?;
         let store = SaveStore::shared(fs, Box::new(WallClock));
+        store.borrow_mut().region_cache.zlib_level = platform::CHUNK_ZLIB_LEVEL;
         // src: Minecraft.java:237
         let save_loader = SaveConverterMcRegion::new(store.clone(), SAVES_DIR);
         Ok(Game {

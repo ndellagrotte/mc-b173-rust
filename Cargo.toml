@@ -9,9 +9,25 @@ publish = false
 license = "CC0-1.0" # the template's LICENSE; the owner may change it later
 
 [workspace.dependencies]
-bevy = { version = "0.19.0", default-features = false, features = ["2d", "3d", "ui", "system_clipboard"] }
+# Only what the client draws and reads with: the broad `2d`, `3d` and `ui` cost
+# time in every frame and megabytes of the browser's download (docs/PERF.md §9).
+bevy = { version = "0.19.0", default-features = false, features = [
+    "async_executor",
+    "bevy_asset",
+    "bevy_clipboard",
+    "bevy_core_pipeline",
+    "bevy_image",
+    "bevy_log",
+    "bevy_mesh",
+    "bevy_pbr", # the `Material` pipeline; nothing is lit by Bevy
+    "bevy_render",
+    "bevy_state",
+    "bevy_winit",
+    "keyboard",
+    "mouse",
+    "std",
+] }
 bevy_kira_audio = "0.26"
-bevy_asset_loader = "0.27.0"
 blake3 = "1" # mc-golden digests (ADR-007 §5.2)
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] } # WP-4.3: zlib-rs backend (pure Rust), ~1.5x faster deflate than miniz_oxide
 libm = "0.2" # fdlibm-derived pure-Rust libm; candidate in the mc-core §3.4 rule 5 sweep

@@ -37,6 +37,7 @@
 //! displaced eye alone.
 
 use bevy::camera::CameraProjection;
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::math::{DVec3, Mat4, Vec3, Vec3A};
 use bevy::prelude::*;
 use mc_core::Vec3D;
@@ -690,6 +691,7 @@ pub const WORLD_CAMERA_ORDER: isize = -1;
 pub fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
+        Tonemapping::None,
         Camera {
             order: WORLD_CAMERA_ORDER,
             ..default()

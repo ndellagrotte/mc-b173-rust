@@ -54,6 +54,17 @@
 //! vanilla's own frustum flag hides the ones it would not draw
 //! ([`frustum`] docs).
 //!
+//! # Without threads
+//!
+//! In a browser the task pool's jobs would run on the main thread too, after
+//! the frame and with no limit. There ([`platform::MESH_SLICE`]) every section
+//! is meshed where `updateRenderers` picks it, as in vanilla, so the time
+//! budget covers all of the work. The budget is counted from the frame's start
+//! ([`mark_render_end`] runs in `First`), since the wait for the display would
+//! use it up, and is the same at every frame-rate limit: "Max FPS" has no
+//! budget and one call a frame, which is enough only when frames are uncapped.
+//! At least one far section is rebuilt in every frame.
+//!
 //! # For WP-3.5b
 //!
 //! [`TerrainTileEntities`] is `RenderGlobal.tileEntities` (the sign, mob
@@ -74,6 +85,9 @@ pub mod special;
 pub mod tessellator;
 pub mod world_renderer;
 
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use bevy::winit::WinitSettings;
@@ -168,6 +182,22 @@ pub struct TerrainStats {
     pub frame_nanos: u64,
 }
 
+impl TerrainStats {
+    /// The `terrain` object of `dump_debug` and the perf log.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "rebuilds_this_frame": self.rebuilds_this_frame,
+            "rebuilds_total": self.rebuilds_total,
+            "pending_jobs": self.pending_jobs,
+            "drawn": self.drawn,
+            "to_update": self.to_update,
+            "snapshot_ms_total": self.snapshot_nanos_total as f64 / 1e6,
+            "mesh_ms_total": self.mesh_nanos_total as f64 / 1e6,
+            "terrain_frame_ms": self.frame_nanos as f64 / 1e6,
+        })
+    }
+}
+
 /// A mesh job on the task pool.
 struct PendingJob {
     renderer: usize,
@@ -236,12 +266,7 @@ impl Plugin for TerrainPlugin {
             .init_resource::<TerrainTileEntities>()
             .init_resource::<TerrainStats>()
             .add_systems(Startup, spawn_terrain_handles)
-            .add_systems(
-                Last,
-                (power_saver_sleep, mark_render_end)
-                    .chain()
-                    .after(crate::perf::perf_frame_end),
-            )
+            .add_systems(Last, power_saver_sleep.after(crate::perf::perf_frame_end))
             .add_systems(
                 Update,
                 (terrain_frame, draw_block_breaking, update_terrain_materials)
@@ -250,6 +275,11 @@ impl Plugin for TerrainPlugin {
                     .after(sky::compute_render_frame)
                     .after(TexturesSet),
             );
+        if platform::MESH_SLICE.is_some() {
+            app.add_systems(First, mark_render_end);
+        } else {
+            app.add_systems(Last, mark_render_end.after(power_saver_sleep));
+        }
     }
 }
 
@@ -280,7 +310,8 @@ fn max_pending_jobs() -> usize {
 /// `First`, which kept the vsync wait out of the budget while vsync was
 /// the default; with `--vsync on` the wait now uses up the budget and
 /// `updateRenderers` runs about once a frame, as vanilla's would with the
-/// driver's vsync forced on.)
+/// driver's vsync forced on.) A browser takes it at `First` after all
+/// (module docs, "Without threads").
 ///
 /// Not while a world loads: `func_6255_d` blocks the run loop, so no
 /// `updateCameraAndRender` runs and the first frame after the load sees the
@@ -421,6 +452,12 @@ pub fn section_transform(pos: [i32; 3]) -> Transform {
     }
 }
 
+/// The box Bevy culls a section by: a little larger than the section, since
+/// some blocks (fire) reach out of their own.
+fn section_aabb() -> Aabb {
+    Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(17.0))
+}
+
 /// `updateRenderer()` on a snapshot, meshed: the two passes' meshes (the
 /// translucent one flat-shaded when [`SectionSettings::flat_translucent`]).
 fn build_section(snap: &ChunkSnapshot, pos: [i32; 3], settings: SectionSettings) -> BuiltSection {
@@ -428,8 +465,12 @@ fn build_section(snap: &ChunkSnapshot, pos: [i32; 3], settings: SectionSettings)
     let m = update_renderer(snap, pos, settings);
     let [p0, p1] = m.passes;
     let mesh = |t: Option<tessellator::Tessellator>, skip: bool, flat: bool| {
-        t.filter(|t| !skip && !t.is_empty())
-            .map(|t| if flat { t.to_flat_mesh() } else { t.to_mesh() })
+        t.filter(|t| !skip && !t.is_empty()).map(|t| {
+            let mut m = if flat { t.to_flat_mesh() } else { t.to_mesh() };
+            // Nothing reads it again: the GPU's copy is enough.
+            m.asset_usage = RenderAssetUsages::RENDER_WORLD;
+            m
+        })
     };
     let meshes = [
         mesh(p0, m.skip_render_pass[0], false),
@@ -495,6 +536,9 @@ fn apply_section(
                                     Mesh3d(h.clone()),
                                     MeshMaterial3d(mat.clone()),
                                     section_transform(pos),
+                                    // Bevy would search every vertex of every
+                                    // rebuild for the exact box.
+                                    (section_aabb(), NoAutoAabb),
                                     vis,
                                     SectionMesh { renderer: i, slot },
                                 ))
@@ -661,10 +705,10 @@ pub fn terrain_frame(
         2 => 40,
         _ => 200,
     };
-    let var2 = if limit == 0 {
-        0
-    } else {
-        t.render_end_nano_time + 1_000_000_000 / var7
+    let var2 = match platform::MESH_SLICE {
+        Some(slice) => t.render_end_nano_time + slice,
+        None if limit == 0 => 0,
+        None => t.render_end_nano_time + 1_000_000_000 / var7,
     };
     let template = t.template.take().expect("set above");
     let max_jobs = max_pending_jobs();
@@ -699,7 +743,7 @@ pub fn terrain_frame(
             stats.snapshot_nanos_total += (clock::nano_time() - snap_t0).max(0) as u64;
             t.serial += 1;
             let serial = t.serial;
-            if near {
+            if near || platform::MESH_SLICE.is_some() {
                 let built = build_section(&snap, pos, settings);
                 t.global.world_renderers[i].applied_serial = serial;
                 apply_section(

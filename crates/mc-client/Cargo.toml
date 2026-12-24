@@ -10,7 +10,6 @@ description = "Bevy client for the Beta 1.7.3 rewrite: window, input, rendering,
 mc-core = { path = "../mc-core" }
 mc-sim = { path = "../mc-sim" }
 bevy.workspace = true
-bevy_asset_loader.workspace = true
 # PNG decoding of the jar's textures (D8: read at runtime, never embedded).
 image = { workspace = true, features = ["png"] }
 log.workspace = true
@@ -26,6 +25,7 @@ blake3.workspace = true
 web-time = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { workspace = true, features = ["multi_threaded", "system_clipboard", "wayland", "x11"] }
 # The native client's sound (sound::kira_output); a browser has Web Audio.
 bevy_kira_audio.workspace = true
 # Streaming playback of music and records (WP-3.8, sound::music):

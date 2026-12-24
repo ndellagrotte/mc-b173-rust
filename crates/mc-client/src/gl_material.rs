@@ -56,7 +56,7 @@
 //! Bevy's reverse-Z that is `GreaterEqual`.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::asset::{load_internal_asset, uuid_handle};
+use bevy::asset::{AssetMut, load_internal_asset, uuid_handle};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
@@ -225,6 +225,14 @@ impl GlMaterial {
     pub fn with_alpha_test(mut self, r: f32) -> Self {
         self.params.alpha_ref = r;
         self
+    }
+}
+
+/// Sets the uniforms of a material if they differ: Bevy prepares a material
+/// again whenever it was written to.
+pub fn set_params(m: &mut AssetMut<GlMaterial>, want: GlParams) {
+    if m.params != want {
+        m.params = want;
     }
 }
 

@@ -58,7 +58,7 @@ use super::{EffectRenderer, FxKind};
 use crate::GameFrameSet;
 use crate::fog::FogState;
 use crate::game::Game;
-use crate::gl_material::{GlBlend, GlKey, GlMaterial, TessBatch};
+use crate::gl_material::{GlBlend, GlKey, GlMaterial, GlParams, TessBatch, set_params};
 use crate::textures::{self, ITEMS_PNG, TERRAIN_PNG, TextureLoader, TexturesSet};
 
 /// `/particles.png` (layer 0).
@@ -340,8 +340,12 @@ pub fn apply_particles(
                 m.texture = Some(img);
                 m.params.textured = 1;
             }
-            m.params.fog = fog.world.to_vec4();
-            m.params.fog_color = Vec4::new(fog.color[0], fog.color[1], fog.color[2], 1.0);
+            let want = GlParams {
+                fog: fog.world.to_vec4(),
+                fog_color: Vec4::new(fog.color[0], fog.color[1], fog.color[2], 1.0),
+                ..m.params
+            };
+            set_params(&mut m, want);
         }
     }
 }

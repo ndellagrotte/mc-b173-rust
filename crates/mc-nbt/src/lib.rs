@@ -57,8 +57,8 @@ mod tag;
 
 pub use codec::{MAX_DEPTH, read_named, write_named};
 pub use compress::{
-    compress_gzip, compress_zlib, decompress_gzip, decompress_zlib, read_gzip, read_zlib,
-    write_gzip, write_zlib,
+    DEFAULT_LEVEL, compress_gzip, compress_zlib, compress_zlib_at, decompress_gzip,
+    decompress_zlib, read_gzip, read_zlib, write_gzip, write_zlib,
 };
 pub use error::{Error, ErrorKind, Result};
 pub use tag::{Tag, TagType};

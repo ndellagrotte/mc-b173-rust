@@ -285,6 +285,34 @@ fn testworld_chunk_matches_oracle_tree() {
     );
 }
 
+/// A client may trade file size for time; the chunk reads back the same.
+#[test]
+fn zlib_level_changes_only_the_size() {
+    let (mut storage, _) = testworld_storage();
+    let mut cache = RegionFileCache::new();
+    let nbt = cache
+        .get_chunk_input_stream(&mut storage, "world", 0, -4)
+        .unwrap()
+        .expect("chunk (0,-4) present");
+    let mut stored = Vec::new();
+    for (dir, level) in [("default", cache.zlib_level), ("fast", 2)] {
+        cache.zlib_level = level;
+        cache
+            .write_chunk(&mut storage, dir, 0, -4, &nbt, NOW)
+            .unwrap();
+        cache.clear_region_file_references();
+        let read = cache
+            .get_chunk_input_stream(&mut storage, dir, 0, -4)
+            .unwrap();
+        assert!(
+            read.as_ref() == Some(&nbt),
+            "{dir}: another chunk came back"
+        );
+        stored.push(storage.read(&region_file_path(dir, 0, -4)).unwrap());
+    }
+    assert!(stored[0] != stored[1], "the level was not used");
+}
+
 #[test]
 fn testworld_header_matches_oracle() {
     let (mut storage, original) = testworld_storage();

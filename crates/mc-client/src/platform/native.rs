@@ -208,3 +208,16 @@ pub fn clipboard_text(clipboard: &mut bevy::clipboard::Clipboard) -> Option<Stri
 pub fn sound_log_wanted() -> bool {
     std::env::var_os("MC_SOUND_LOG").is_some_and(|v| v == "1")
 }
+
+/// How long a frame may go on rebuilding terrain sections on the main thread
+/// ([`crate::terrain`], "Without threads"). `None`: the task pool does it.
+pub const MESH_SLICE: Option<i64> = None;
+
+/// The zlib level chunks are saved at: vanilla's.
+pub const CHUNK_ZLIB_LEVEL: u32 = 6;
+
+/// Whether the performance counters are to be logged ([`crate::perf::perf_log`]):
+/// `MC_PERF_LOG=1` in the environment.
+pub fn perf_log_wanted() -> bool {
+    std::env::var_os("MC_PERF_LOG").is_some_and(|v| v == "1")
+}

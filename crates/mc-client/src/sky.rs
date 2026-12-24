@@ -50,7 +50,7 @@ use crate::clouds::{self, CloudFrame, RenderGlobalClouds};
 use crate::fog::{self, FogColorInputs, FogState};
 use crate::game::{Game, RunTickHook};
 use crate::gl_material::{
-    GlBlend, GlKey, GlMaterial, TessBatch, anaglyph, jar_texture, order, tess_color,
+    GlBlend, GlKey, GlMaterial, TessBatch, anaglyph, jar_texture, order, set_params, tess_color,
 };
 use crate::selection::{self, SelectionFrame};
 use crate::weather::{self, WeatherFrame, WeatherRandom};
@@ -653,7 +653,7 @@ pub fn apply_sky(
         let Some(mut m) = materials.get_mut(mh) else {
             continue;
         };
-        let p = &mut m.params;
+        let mut p = m.params;
         p.fog_color = fog_color;
         match part {
             // glEnable(GL_FOG) with setupFog(-1)'s values.
@@ -684,6 +684,7 @@ pub fn apply_sky(
                 p.fog = Vec4::ZERO;
             }
         }
+        set_params(&mut m, p);
     }
 }
 

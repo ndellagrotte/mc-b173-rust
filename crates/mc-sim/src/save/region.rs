@@ -355,6 +355,7 @@ impl RegionFile {
                 region_path: self.file_name.clone(),
                 buffer: RegionFileChunkBuffer::new(x, z),
                 uncompressed: Vec::new(),
+                level: mc_nbt::DEFAULT_LEVEL,
             })
         }
     }
@@ -710,13 +711,15 @@ impl io::Write for RegionFileChunkBuffer {
 /// What `getChunkDataOutputStream` returns:
 /// `DataOutputStream(DeflaterOutputStream(RegionFileChunkBuffer))`
 /// (RegionFile.java:162). Collects the uncompressed chunk NBT; [`Self::close`]
-/// deflates it (zlib, default level, like `new Deflater()`) into the buffer
+/// deflates it (zlib, default level, like `new Deflater()`, unless
+/// [`Self::set_level`] says otherwise) into the buffer
 /// and closes that, which stores the chunk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChunkDataOutputStream {
     region_path: String,
     buffer: RegionFileChunkBuffer,
     uncompressed: Vec<u8>,
+    level: u32,
 }
 
 impl ChunkDataOutputStream {
@@ -730,6 +733,11 @@ impl ChunkDataOutputStream {
         (self.buffer.chunk_x, self.buffer.chunk_z)
     }
 
+    /// Sets the zlib level to deflate at.
+    pub fn set_level(&mut self, level: u32) {
+        self.level = level;
+    }
+
     /// `close()`: `DeflaterOutputStream.finish()` then
     /// `RegionFileChunkBuffer.close()` into `region`.
     pub fn close(
@@ -738,7 +746,7 @@ impl ChunkDataOutputStream {
         storage: &mut dyn Storage,
         now_millis: i64,
     ) -> Result<RegionWrite, RegionError> {
-        self.buffer.buf = mc_nbt::compress_zlib(&self.uncompressed);
+        self.buffer.buf = mc_nbt::compress_zlib_at(&self.uncompressed, self.level);
         self.buffer.close(region, storage, now_millis)
     }
 }

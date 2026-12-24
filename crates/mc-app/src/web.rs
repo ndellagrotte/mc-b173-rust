@@ -29,8 +29,18 @@ extern "C" {
     async fn webgpu_available() -> Result<JsValue, JsValue>;
 }
 
+unsafe extern "C" {
+    /// Runs the constructors that the linker has collected.
+    safe fn __wasm_call_ctors();
+}
+
 /// The browser `main`: returns at once, the start-up goes on as a task.
 pub fn main() {
+    // Unless the program does this itself, the linker makes every call from
+    // JavaScript run the constructors again, and Bevy has thousands: it
+    // registers its reflected types with them. In a build with LTO that took a
+    // third of the time (docs/PERF.md §9).
+    __wasm_call_ctors();
     mc_client::perf::mark_process_start();
     std::panic::set_hook(Box::new(|info| {
         console_error_panic_hook::hook(info);
