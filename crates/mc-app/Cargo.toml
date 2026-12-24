@@ -4,26 +4,14 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Binary entry point, native and browser: window setup around mc-client"
+description = "Binary entry point: the browser page around mc-client"
 
 [[bin]]
 name = "mc_b173"
 path = "src/main.rs"
 
-[features]
-dev = ["bevy/dynamic_linking"]
-
-[dependencies]
-mc-client = { path = "../mc-client" }
-bevy.workspace = true
-log.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# libwayland-client is dlopen'd (winit's default), so portable Linux builds do not link it (tools/portable)
-winit = { workspace = true, features = ["wayland-dlopen"] }
-image.workspace = true
-
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+mc-client = { path = "../mc-client" }
 bevy = { workspace = true, features = ["web", "webgpu"] }
 console_error_panic_hook = "0.1"
 js-sys = "0.3"
@@ -40,9 +28,6 @@ web-sys = { version = "0.3", features = [
     "SubtleCrypto",
     "Window",
 ] }
-
-[build-dependencies]
-embed-resource = "1"
 
 [lints]
 workspace = true

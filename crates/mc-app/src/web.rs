@@ -8,11 +8,14 @@
 mod setup;
 
 use bevy::app::PanicHandlerPlugin;
+use bevy::asset::AssetMetaCheck;
+use bevy::pbr::PbrPlugin;
 use bevy::prelude::*;
+use bevy::render::RenderPlugin;
 use mc_client::app::ScreenKind;
 use mc_client::platform::{page_parameter, page_script, web_storage};
 use mc_client::script::Script;
-use mc_client::{ClientConfig, Game, StartAction};
+use mc_client::{ClientConfig, ClientPlugin, Game, StartAction};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -97,24 +100,62 @@ async fn start() -> Result<(), String> {
         take_script(&mut config, &text)?;
     }
     show_status("");
-    crate::app(
-        config,
-        Window {
-            canvas: Some(CANVAS.into()),
-            fit_canvas_to_parent: true,
-            prevent_default_event_handling: true,
-            ..crate::window()
-        },
-        // It would replace the hook set in `main`.
-        DefaultPlugins.build().disable::<PanicHandlerPlugin>(),
-    )
-    .add_systems(Update, update_setup_link)
-    .run();
+    app(config).add_systems(Update, update_setup_link).run();
     Ok(())
 }
 
-/// Sets what a browser test asks for: a script, and what native takes from its
-/// command line (`--world`, `--seed`, `--username`).
+/// The game on the page's canvas: the window and [`ClientPlugin`] (vanilla's
+/// `Minecraft.main` / `startMainThread`, Minecraft.java:1478-1529).
+fn app(config: ClientConfig) -> App {
+    let window = Window {
+        title: "Minecraft Beta 1.7.3 (Rust)".to_string(),
+        canvas: Some(CANVAS.into()),
+        fit_canvas_to_parent: true,
+        prevent_default_event_handling: true,
+        // src: Minecraft.java:1488 (the canvas's 854×480)
+        resolution: (854u32, 480u32).into(),
+        ..default()
+    };
+    let mut app = App::new();
+    app.insert_resource(ClearColor(Color::linear_rgb(0.4, 0.4, 0.4)))
+        .add_plugins(
+            DefaultPlugins
+                .build()
+                // It would replace the hook set in `main`.
+                .disable::<PanicHandlerPlugin>()
+                .set(WindowPlugin {
+                    primary_window: Some(window),
+                    // The close button is `Display.isCloseRequested()`: the game
+                    // saves and quits itself (Minecraft.java:521-523).
+                    close_when_requested: false,
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    meta_check: AssetMetaCheck::Never,
+                    ..default()
+                })
+                // The client's materials have no prepass and are not deferred.
+                .set(PbrPlugin {
+                    prepass_enabled: false,
+                    add_default_deferred_lighting_plugin: false,
+                    ..default()
+                })
+                // GL compiles what a frame draws inside that frame: no
+                // draw is skipped while its pipeline compiles on another
+                // thread (the world's first frames after a load,
+                // PARITY_CHECKLIST P8), and no compilation task is left
+                // running when the process exits (PERF.md §7's segfault).
+                .set(RenderPlugin {
+                    synchronous_pipeline_compilation: true,
+                    ..default()
+                }),
+        )
+        .add_plugins(ClientPlugin { config });
+    app
+}
+
+/// Sets what a browser test asks for: a script, the world to open in place of
+/// the title screen and the player's name.
 fn take_script(config: &mut ClientConfig, text: &str) -> Result<(), String> {
     config.script = Some(Script::parse(text)?);
     let v = js_sys::JSON::parse(text).map_err(|_| "the script is not JSON")?;
