@@ -47,6 +47,8 @@ disallowed_methods = "deny"
 # Profiles must live at the workspace root; cargo ignores them in member crates.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false # Bevy's debug info was most of every executable, about 1 GB each
 
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only" # backtraces keep file and line; no variables in a debugger
