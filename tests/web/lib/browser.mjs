@@ -199,7 +199,7 @@ export class Game {
       try {
         return await this.readFiles(dir);
       } catch (e) {
-        if (i === 5 || !/NotReadable|NotFound/.test(String(e))) throw e;
+        if (i === 5 || !/NotReadable|NotFound|AbortError/.test(String(e))) throw e;
         await sleep(100);
       }
     }

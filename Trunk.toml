@@ -1,8 +1,10 @@
-# The browser client (docs/WEB_PORT_PLAN.md): `trunk serve`, then
-# http://localhost:8080. `trunk build --release` makes the one to publish.
+# The page (docs/WEB_PORT_PLAN.md): `trunk serve`, then http://localhost:8080.
+# `trunk build --release` makes the one to publish. Its addresses are relative,
+# so it works in any folder of a site.
 [build]
 target = "web/index.html"
 dist = "dist/web"
+public_url = "./"
 
 [watch]
 watch = ["web", "crates", "Cargo.toml"]

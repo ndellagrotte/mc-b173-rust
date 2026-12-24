@@ -16,11 +16,12 @@ const TYPES = {
 };
 
 /**
- * `/` is the page (at `prefix`), `/__test/<name>` what `put` was given, and
+ * The page is at `prefix`, in a folder of the site as on GitHub Pages.
+ * `/__test/<name>` is what `put` was given, and
  * `/__test/client.jar` stands in for Mojang's server: `jar` is "right",
  * "wrong", or the status it answers with.
  */
-export async function serve({ prefix = "/", port = 0 } = {}) {
+export async function serve({ prefix = "/some/folder/", port = 0 } = {}) {
   const files = new Map();
   const state = { jar: "right", jarRequests: 0 };
   const server = createServer(async (request, response) => {
