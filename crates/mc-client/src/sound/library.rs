@@ -25,7 +25,8 @@
 //!   the listener; stereo sounds are not spatialised. The approximation:
 //!   panning = the cosine between the direction to the source and the
 //!   listener's right vector (`at × up`), applied only to mono sounds (the
-//!   backend knows the channel count).
+//!   backend knows the channel count, and does not pan the files that come
+//!   from Mojang's server at all).
 //!
 //!   vanilla bug: `playSoundFX` and the background music use position
 //!   (0, 0, 0) with no attenuation, so a *mono* FX sound is panned toward the

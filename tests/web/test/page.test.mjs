@@ -55,7 +55,7 @@ for (const kind of BROWSERS) {
       server.state.jar = 404;
       await game.goto();
       await game.stage("files");
-      await game.press("Play without sound");
+      await game.press("Play");
       assert.match(await game.stage("jar"), /server answered 404/);
       server.state.jar = "wrong";
       await game.press("Try again");

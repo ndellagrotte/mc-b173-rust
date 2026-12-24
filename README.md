@@ -8,8 +8,7 @@ proven by golden fixtures generated from the vanilla Java code running under a
 JVM oracle. Worlds use the vanilla McRegion format and open unchanged.
 
 **Play it: https://ndellagrotte.github.io/mc_b1.7.3-rust-rewrite/** It needs a
-browser with WebGPU and the files of your own copy of the game;
-[`docs/RUNNING.md`](docs/RUNNING.md) says how.
+browser with WebGPU; [`docs/RUNNING.md`](docs/RUNNING.md) says more.
 
 ## Status
 
@@ -36,9 +35,9 @@ cargo test --workspace
 cargo clippy --workspace --all-targets --all-features -- -Dwarnings
 ```
 
-- **This project ships no Mojang assets.** On the first visit the page asks for a
-  zipped Prism Launcher `b1.7.3` instance, for the sounds, and downloads the client
-  jar from Mojang.
+- **This project ships no Mojang assets.** The player's browser downloads the client
+  jar and the sounds from Mojang's servers, or takes the sounds from a zipped Prism
+  Launcher `b1.7.3` instance.
 - The Java oracle that generates the golden fixtures needs a JDK, 21 or newer, and
   the read-only reference tree under `.reference/` (`docs/REFERENCES.md`). It is
   git-ignored and never committed. The tests do not need it.

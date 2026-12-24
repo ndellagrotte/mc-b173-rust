@@ -24,6 +24,40 @@ pub struct SoundPoolEntry {
     pub resource: String,
 }
 
+/// Whether the effect `name` (`"mob/cat/meow1.ogg"`) is of a later version of
+/// the game: Mojang has one directory of sounds for all versions before 1.6.
+/// Beta 1.7.3 names none of these (its `playSoundEffect` calls and mobs'
+/// sounds). They are in the pools all the same, as they were in the original's.
+pub fn is_of_later_version(name: &str) -> bool {
+    const LATER: [&str; 24] = [
+        "damage/",
+        "liquid/lava",
+        "liquid/splash",
+        "mob/blaze/",
+        "mob/cat/",
+        "mob/endermen/",
+        "mob/ghast/affectionate",
+        "mob/irongolem/",
+        "mob/magmacube/",
+        "mob/silverfish/",
+        "mob/skeletondeath",
+        "mob/wolf/howl",
+        "mob/zombie/",
+        "note/pling",
+        "random/bowhit",
+        "random/break",
+        "random/breath",
+        "random/burp",
+        "random/chest",
+        "random/drink",
+        "random/eat",
+        "random/levelup",
+        "random/old_explode",
+        "random/orb",
+    ];
+    LATER.iter().any(|later| name.starts_with(later))
+}
+
 /// Why `addSound` failed. In Java the `substring`/`charAt` throws, and
 /// `ThreadDownloadResources.loadResource` catches it and prints
 /// `"Failed to add " + name` (ThreadDownloadResources.java:74-78).
@@ -144,6 +178,30 @@ impl SoundPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sounds_of_later_versions() {
+        for name in [
+            "damage/hurtflesh1.ogg",
+            "mob/cat/meow1.ogg",
+            "mob/zombie/wood1.ogg",
+            "random/chestopen.ogg",
+        ] {
+            assert!(is_of_later_version(name), "{name}");
+        }
+        for name in [
+            "mob/zombie1.ogg",
+            "mob/zombiepig/zpig1.ogg",
+            "mob/wolf/bark1.ogg",
+            "mob/ghast/scream1.ogg",
+            "note/bassattack.ogg",
+            "random/bow.ogg",
+            "liquid/water.ogg",
+            "step/cloth1.ogg",
+        ] {
+            assert!(!is_of_later_version(name), "{name}");
+        }
+    }
 
     #[test]
     fn name_mapping() {

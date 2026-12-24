@@ -10,7 +10,7 @@
 |---|---|---|
 | W1 | Web replaces native | Native keeps building until Gate W, as the comparison reference. Removal is the last phase. Unit and golden tests keep running on the host after that |
 | W2 | WebGPU only | Needs HTTPS or localhost. Unsupported browsers get a clear message. No WebGL2 workarounds |
-| W3 | Player uploads a zip of the `b1.7.3` instance folder, once | Supplies `resources/` (sounds) and optionally `saves/`. Read in the browser, never sent anywhere |
+| W3 | Player uploads a zip of the `b1.7.3` instance folder, once | Supplies `resources/` (sounds) and optionally `saves/`. Read in the browser, never sent anywhere. **Optional since 2026-12-24:** without it, the browser downloads the sounds from Mojang's server, see Phase 2 |
 | W4 | Page fetches `client.jar` from Mojang | The jar is **not** in the instance folder (`paths.rs`, `PRISM_JAR_REL`: it is in Prism's `libraries/`). SHA-1 checked, cached, file picker as fallback |
 | W5 | Everything on the main thread at first | Bevy has no wasm threads. No `SharedArrayBuffer`, so any static host works without special headers. A mesh worker is added only if Phase 6 measurements demand it |
 | W6 | Files live in OPFS, the browser's private file system | Vanilla McRegion bytes unchanged, so worlds still move to and from the real client |
@@ -115,10 +115,21 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 - **Also checked:** every refusal in item 4 except the size limits (host test only); a failed download, a wrong file from the server and from the player, and the player's own jar; full storage; leaving the page while files are being stored, after which setup starts again.
 - **Where things are:** `mc-client/src/instance_zip.rs` reads the zip, `platform/opfs.rs` is the file system, `mc-app/src/web/setup.rs` and `setup.js` are the page. The files are under `game/` in OPFS; `game/version` is the marker.
 - **"Replace game files"** is a link in the title screen's corner, hidden while a world is open. It leads to `?setup`, which also works typed in.
-- **`persist()`:** Firefox asks the player, and reloading takes the question away. The page asks at the first click or drop, then waits for the answer for at most 15 seconds before it reloads. Headless Firefox never answers, so the prompt itself is not checked.
-- **For Phase 3:** worlds in the zip are only named, with a note that they were not imported. `read_instance_zip` finds them but does not return their files yet.
-- **For Phase 5:** the stored sounds are not loaded yet. `.mus` files keep their names but are already decoded, so they must not go through `mus::decode_resource` again.
-- **Not checked:** Chrome and Safari, and a visible browser window.
+- **`persist()`:** Firefox asks the player, and reloading takes the question away. The page asks at the first click or drop, then waits for the answer for at most 15 seconds before it stores anything (until 2026-12-24: before it reloads). Headless Firefox never answers, so the prompt itself is not checked.
+
+**Since 2026-12-24: sounds without a zip**
+
+- "Play" replaces "Play without sound". The page takes Mojang's list of the sounds (`pre-1.6.json`, SHA-1 checked, stored as `game/sounds.json`), and the browser downloads the files from `resources.download.minecraft.net` once and keeps them. The player's own files, if stored, come first.
+- **Kept but not read:** that server sends no `access-control-allow-origin`, so a page can neither read its files nor put them into OPFS. It can put them into a cache unread (`fetch` with `no-cors`), from which a service worker (`web/sounds-worker.js`) hands them to media elements, at `sounds/<SHA-1>`. The worker leaves all other requests alone, so it cannot keep an old version of the page.
+- **When:** setup downloads the effects (169 files, 2 MB), the game the music and the two records (14 files, 22 MB) while it runs. What is missing is downloaded at the next start; until then it is played from Mojang's server.
+- **Room:** Chromium counts about 7 MB for every file a page cannot read, 1.3 GB in all, though the disk holds 24 MB. So the effects of later versions, which share the directory, are left out (`pool::is_of_later_version`), and the download stops when less than 1 GB is left for the worlds.
+- **Firefox** cannot play files of more than about 1.1 MB from the cache: for their end it asks at the file's own address, past the service worker. That is `cat` and eight of the twelve music tracks. The game tries each track once after its download, does not keep those that fail, and plays them from Mojang's server.
+- **Chromium** empties media elements that have been idle for about half a minute and cannot fill them again from the cache. The effect is then played with a new element, some 40 ms later.
+- **Without the cache** (a private window, a browser whose service workers cannot do this, a damaged file), sounds are played from Mojang's server. The page tries one file first, to find out. Safari is not checked: it may be such a browser.
+- **No left and right:** Web Audio gives only silence for files that the page cannot read. A server in between would make us serve Mojang's files (D8). With the player's own files, sounds are panned as before.
+- **Records:** the `.mus` files are scrambled and cannot be played as they are. Beta 1.7.3 has only the records `13` and `cat`, and the server has both as `.ogg`.
+- **Delays** from the play to the sound, for effects loaded ahead, headless on the dev machine: about 25 ms in Chromium and 95 in Firefox the first time, 4 ms after that, sometimes 200 in Firefox.
+- **Without the list** the game runs, silent.
 
 ### Phase 3: Worlds that persist
 
@@ -276,6 +287,7 @@ CI has no Mojang files, so browser tests that need the jar run locally; CI cover
 | Large worlds use too much memory, since region files are held whole | Measure on `testWorld` and a large world; if needed, load regions near the player ahead of time |
 | A crash loses recent play | Autosave limits it to seconds; the panic hook tells the player to reload |
 | Mojang changes the jar URL or its cross-origin header | File picker fallback; jar is cached after the first fetch |
+| Mojang takes the sounds away, or refuses them to other sites | Those who have them keep them. For others the game runs without; the player's own files still work |
 
 ## 7. Owner items
 

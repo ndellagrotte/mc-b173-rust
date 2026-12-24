@@ -3,8 +3,8 @@
 `mc_b173` is a Rust rewrite of Minecraft Beta 1.7.3 that runs in a web page:
 **https://ndellagrotte.github.io/mc_b1.7.3-rust-rewrite/**
 
-**It contains nothing of Mojang's.** On the first visit you give it the files of
-your own copy of the game. They stay in your browser and are never sent anywhere.
+**It contains nothing of Mojang's.** Your browser downloads the textures, sounds
+and music from Mojang's own servers and keeps them for itself.
 
 ## 1. What you need
 
@@ -18,26 +18,32 @@ your own copy of the game. They stay in your browser and are never sent anywhere
 
   Chrome on Linux may need Vulkan and WebGPU switched on in `chrome://flags`.
   The page says so when WebGPU is missing. Windows has not been tested.
-- [Prism Launcher](https://prismlauncher.org/), once, for the sounds. "Play without
-  sound" does without it.
 
 ## 2. The first visit
 
-The page leads you through it:
+Press "Play". The page downloads the client jar, with the textures, from Mojang and
+checks it. If that fails, it asks you for the file: in Prism Launcher's folder it is
+`libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar`. Then it
+downloads the sounds; the music follows while you play. All of this happens once.
+
+After that the page goes straight to the title screen. "Replace game files", or
+`?setup` at the end of the address, brings the setup back. It does not touch your
+worlds.
+
+### With the sounds of your own copy
+
+A page can play the files from Mojang's server but not work on them, so you do not
+hear whether a sound is to your left or right. With the files of your own
+[Prism Launcher](https://prismlauncher.org/) instance you do. On the setup page,
+open "Use the sounds of your own copy instead":
 
 1. Download `b1.7.3.zip` from the page and add it in Prism (*Add Instance →
    Import*). It is an empty instance of Minecraft b1.7.3: two config files.
 2. Launch it from Prism once, up to the title screen. Prism then downloads the
    sounds.
 3. Zip the instance's folder (`PrismLauncher/instances/b1.7.3`; the page says where
-   that is) and drop the zip on the page. The game keeps its sounds, and offers to import its worlds.
-4. The page downloads the client jar, with the textures, from Mojang and checks
-   it. If that fails, it asks you for the file: in Prism's folder it is
-   `libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar`.
-
-After that the page goes straight to the title screen. "Replace game files", or
-`?setup` at the end of the address, brings the setup back. It does not touch your
-worlds.
+   that is) and drop the zip on the page. The game keeps its sounds, and offers to
+   import its worlds. The zip stays in your browser and is never sent anywhere.
 
 ## 3. Your worlds
 
@@ -80,6 +86,8 @@ differences:
 - **Esc** releases the mouse, because the browser wants it so, and opens the pause
   menu. The next click takes the mouse again.
 - **No sound before the first click or key.** Browsers do not allow it.
+- **Sounds have no left and right**, unless they are
+  [your own](#with-the-sounds-of-your-own-copy). They still fade with the distance.
 - **The frame rate** follows the display, whatever "Performance" says, except that
   "Power saver" keeps to about 40 frames a second.
 - **Screenshots** (F2) are downloads.
