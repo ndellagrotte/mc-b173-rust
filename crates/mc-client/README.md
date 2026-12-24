@@ -7,44 +7,25 @@ calls into Bevy; this crate drives it and turns its event queue into Bevy
 messages.
 
 Nothing of Mojang's is embedded (D8): textures and `lang/` come from the user's
-Beta 1.7.3 client jar, sounds and music from a `resources/` directory, both
-read at runtime from the user's Prism Launcher `b1.7.3` instance.
+Beta 1.7.3 client jar, sounds and music from the `resources/` directory of their
+Prism Launcher `b1.7.3` instance. The page asks for both once (`mc-app`,
+`docs/RUNNING.md`).
+
+The game runs in a browser only (`docs/WEB_PORT_PLAN.md`). On the host the crate
+is built for its unit tests: `platform::host` keeps the files in memory, and there
+is no sound output.
 
 ## Running
 
-```text
-cargo run -p mc-app -- [--data-dir DIR] [--prism-instance DIR] [--username NAME]
-                       [--world NAME [--seed SEED] | --import DIR] [--script FILE.json]
-```
+`trunk serve`, then http://localhost:8080. `mc-app` hands the shell a
+`ClientConfig`: the jar, the resources, the player's name (vanilla's
+`Player<millis % 1000>`), and for a test the script and the world to start with
+(below, "Scripted-input dev mode").
 
-| Flag | Meaning | Default |
-|---|---|---|
-| `--data-dir` | options, `saves/`, `screenshots/`, `stats/`, `exports/` | a `data/` folder next to the game (the executable, the `.AppImage`, or the `.app` bundle) when it exists; else `$XDG_DATA_HOME/mc_b173` or `~/.local/share/mc_b173` (macOS `~/Library/Application Support/mc_b173`, Windows `%APPDATA%\mc_b173`); never the real `.minecraft` |
-| `--prism-instance` | the Prism Launcher `b1.7.3` instance directory (`.../PrismLauncher/instances/b1.7.3`): the jar is `<instance>/../../libraries/com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar`, `resources/` is `<instance>/minecraft/resources` (or `.minecraft/resources`) | the first `instances/b1.7.3` in the standard Prism data directories (`paths::prism_roots`: `$XDG_DATA_HOME/PrismLauncher` or `~/.local/share/PrismLauncher`, then the Flatpak's; macOS `~/Library/Application Support/PrismLauncher`; Windows `%APPDATA%\PrismLauncher`) |
-| `--username` | the player name (names the stats file) | vanilla's `Player<millis % 1000>` |
-| `--world NAME` | open `saves/NAME` (as the Select World screen does), or create it (as the Create World screen does) | title screen |
-| `--seed SEED` | the new world's seed text: a `long`, else its `String.hashCode()`; empty or `0` = random | random |
-| `--import DIR` | copy a vanilla save folder into `saves/` (refused, with nothing copied, at the first block or item id Beta 1.7.3 does not define — D5), then open it | — |
-| `--script FILE` | the scripted-input dev mode (below) | — |
-
-No instance found, a directory without `instance.cfg`, or an instance whose
-jar or `resources/` is missing (never launched from Prism) stops the program
-with a message naming the paths (`paths::PrismError`). At start-up three
-stderr lines name the paths chosen (`mc_b173: prism instance: <path>`,
-`mc_b173: minecraft.jar: <path>`, `mc_b173: resources: <path>`; see the
-`paths` module docs and `docs/RUNNING.md`). Since WP-4.3:
-
-| Flag | Meaning | Default |
-|---|---|---|
-| `--vsync on\|off` | `on` presents with `PresentMode::AutoVsync` (waits for the display), `off` with `PresentMode::AutoNoVsync` (project addition) | `off` since WP-4.9 (was `on`) |
-
-Since WP-4.9 the frame rate follows vanilla's limit (PARITY_CHECKLIST P6):
-b1.7.3 never turns on LWJGL's vsync, so "Performance: Balanced" (the
-default) and "Max FPS" run uncapped and "Power saver" sleeps to 40 fps
-(EntityRenderer.java:364-416, `terrain::power_saver_sleep`). `--vsync on`
-is the override for a capped, tear-free window. A nested or covered window
-may still be paced by the compositor (the nested Xwayland of the parity
-harness presents the Vulkan surface at 60 Hz whatever the mode).
+The frame rate follows the display, which a page cannot avoid. "Power saver"
+keeps to 40 frames a second (EntityRenderer.java:364-416,
+`terrain::limit_frame_rate`) by leaving out animation frames, since a page cannot
+sleep. The native client followed vanilla's limit exactly (PARITY_CHECKLIST P6).
 
 ## Module map
 
@@ -56,25 +37,24 @@ harness presents the Vulkan surface at 60 Hz whatever the mode).
 | `keys` | LWJGL `Keyboard` | LWJGL key codes ↔ names ↔ Bevy `KeyCode` |
 | `input` | `MouseHelper`, `MovementInputFromOptions`, `MouseFilter`, LWJGL `Mouse`/`Keyboard` | the buffered events `runTick` drains, live key/button state, cursor grab |
 | `camera` | `EntityRenderer` (camera half) | `updateRenderer`, `getMouseOver`, `getFOVModifier`, `hurtCameraEffect`, `setupViewBobbing`, `orientCamera`, `setupCameraTransform`; the Bevy `Camera3d` (`MainCamera`, `McProjection`, `CameraState`) |
-| `storage` | — (D9) | the native `Storage` (atomic write-then-rename) and the wall `Clock` |
-| `platform` | — | what differs between the native and the browser client: the storage behind the data directory, files handed to the player, world import and export, local time, the frame limit's wait, the mouse capture, the full screen, the clipboard; `platform::opfs`, the browser's private file system; `platform::web_storage`, the saves in it; `platform::web_input`, the browser's mouse capture, wheel, pasting and full screen; `platform/page.js` and `platform/input.js`, the page's half (`docs/WEB_PORT_PLAN.md`) |
-| `write_queue` | — | the ordered queue of writes that both storages use |
-| `cached_storage` | — | the browser client's `Storage`: files in memory, changes queued for the disk per world |
+| `platform` | — | what the game asks of its page: the storage, files handed to the player, world import and export, local time, the frame-rate limit, the mouse capture, the full screen, the clipboard; `platform::opfs`, the browser's private file system; `platform::web_storage`, the saves in it; `platform::web_input`, the browser's mouse capture, wheel, pasting and full screen; `platform/page.js` and `platform/input.js`, the page's half; `platform::host`, the stand-in for the unit tests |
+| `write_queue` | — | the ordered queue of writes that wait for the disk |
+| `cached_storage` | — | the game's `Storage` (D9): files in memory, changes queued for the disk per world |
 | `zip_files`, `world_zip` | — | zips the player hands over; a world as a zip, both ways |
-| `instance_zip` | — | reads the player's zipped Prism instance for the browser client: the sounds, decoded records, worlds (`docs/WEB_PORT_PLAN.md`) |
-| `assets`, `lang` | `TexturePackDefault`/`TexturePackBase` (paths), `StringTranslate` | the jar (indexed in memory; PNG → RGBA / Bevy `Image`), `resources/` (a directory, or files in memory), the translation table |
+| `instance_zip` | — | reads the player's zipped Prism instance: the sounds, decoded records, worlds (`docs/WEB_PORT_PLAN.md`) |
+| `assets`, `lang` | `TexturePackDefault`/`TexturePackBase` (paths), `StringTranslate` | the jar (indexed in memory; PNG → RGBA / Bevy `Image`), `resources/` (files in memory), the translation table |
 | `session` | `Session` | the player name |
 | `loading` | `LoadingScreenRenderer`, `IProgressUpdate` | the loading screen's text and progress (drawn by WP-3.6) |
 | `app` | `GuiScreen` (two flags), `ScaledResolution` | `AppState` (`Title`, `Loading`, `InGame`, `Paused`), the screen slot |
-| `screenshot` | `ScreenShotHelper` | F2 → `<data>/screenshots/yyyy-MM-dd_HH.mm.ss[_N].png` |
+| `screenshot` | `ScreenShotHelper` | F2 → a download, `yyyy-MM-dd_HH.mm.ss[_N].png` |
 | `import` | — (D5) | the import of a vanilla save |
-| `export` (WP-4.5) | — (D5) | the export of a world: validate, copy, re-read and compare (below, "Export") |
+| `export` (WP-4.5) | — (D5) | the check of a world before it is exported (below, "Export") |
 | `debug` | `GuiIngame`'s F3 block | the F3 text (`DebugText`, `DebugSources`) |
 | `events` | `IWorldAccess`, `SoundManager` call sites, `EntityPlayerSP`'s calls into `Minecraft` | `WorldEventMsg`, `ClientSound`, `ClientEvent` |
-| `sound` (WP-3.8) | `SoundManager`, `SoundPool`, `SoundPoolEntry`, `CodecMus`/`MusInputStream`, `RenderGlobal.playSound`/`playRecord`/`playAuxSFX` (sound half) | the `SoundManager` resource, its output on `bevy_kira_audio` or, in a browser, on Web Audio (below) |
+| `sound` (WP-3.8) | `SoundManager`, `SoundPool`, `SoundPoolEntry`, `CodecMus`/`MusInputStream`, `RenderGlobal.playSound`/`playRecord`/`playAuxSFX` (sound half) | the `SoundManager` resource, its output on Web Audio (below) |
 | `script` | — | the scripted-input dev mode |
 | `textures` | `RenderEngine`, `TextureFX` and its subclasses, `ColorizerGrass`/`ColorizerFoliage`/`ColorizerWater` | the texture cache (`Handle<Image>` by jar name, with a CPU copy), the terrain and items atlases, the animated tiles written every tick, the colour maps (WP-3.2) |
-| `jfmt`, `clock`, `paths` | JDK behaviour | `Float/Double.toString`, `parseFloat`/`parseInt`, `String.split`/`hashCode`; the clocks and `new Random()`'s seed; the default paths |
+| `jfmt`, `clock` | JDK behaviour | `Float/Double.toString`, `parseFloat`/`parseInt`, `String.split`/`hashCode`; the clocks and `new Random()`'s seed |
 | `sky` | `RenderGlobal.renderSky` and its display lists | the sky and void planes, sunrise glow, sun, moon, stars; `SkyPlugin` (all of WP-3.4) and the per-frame world read `compute_render_frame` |
 | `fog` | `EntityRenderer.updateFogColor`, `setupFog` | `FogState` (the fog and clear colour, the world's and the sky's fog), the clear colour, a `DistanceFog` on the world camera |
 | `clouds` | `RenderGlobal.renderClouds`, `renderCloudsFancy`, `updateClouds` | fast and fancy clouds, `RenderGlobalClouds::cloud_offset_x` |
@@ -260,7 +240,7 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
 
 `sound::SoundPlugin` (added by `ClientPlugin`) owns the `SoundManager` resource
 (`Minecraft.sndManager`) and the output that makes its decisions heard:
-`sound::kira_output` in the native client, `sound::web_output` in a browser.
+`sound::web_output`.
 
 - At start-up it runs `loadSoundSettings` and installs every file under
   `resources/` (`sound/`, `newsound/` → sounds; `streaming/` → records;
@@ -282,16 +262,10 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
   volume` above 1, 64 for records) recomputed as the listener moves, and
   left/right panning of mono sounds from the listener's yaw (an approximation
   of OpenAL's panner; stereo files are not panned).
-- Native output: `.mus` records are decoded (`sound::mus`) before kira sees
-  them. Short sounds are decoded once and cached as `bevy_kira_audio` sources;
-  music and records are read on the async task pool and then *streamed*, as
-  paulscode streamed them, on a second kira manager
-  (`sound::music::MusicOutput`, opened on the first music or record play),
-  since `bevy_kira_audio` only plays fully decoded sounds.
-- Browser output (`web_output.js`): an effect is a Web Audio buffer, decoded
+- The output (`web_output.js`): an effect is a Web Audio buffer, decoded
   by the browser at its first play and kept; music and records are media
   elements that read their files from the browser's private file system. Both
-  are panned by kira's law. Kira itself would mix on the main thread there and
+  are panned by kira's law, as the native client did. Kira itself would mix on the main thread there and
   break up in every long frame. Browsers allow no sound before the first click
   or key: until then effects are dropped and tracks wait.
 - Within a frame the shell's `ClientEvent`s, `ClientSound`s and the
@@ -301,13 +275,10 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
   matters in a frame that runs several ticks: it can change which
   clock-seeded variant a pool picks, or tip a sound right at the 16-block
   edge.
-- `MC_SOUND_LOG=1`, or `?sound-log` in the page's address (the log is the
-  browser's console), logs every decision (`sound: <name> -> <file> vol .. pitch
+- `?sound-log` in the page's address logs, to the browser's console,
+  every decision (`sound: <name> -> <file> vol .. pitch
   .. range .. at (x, y, z)` or `fx`), misses (`sound: no such sound: ..`),
   out-of-range skips, music and record starts and stops.
-- Without an audio device kira cannot start; after a few seconds of plays
-  that never leave the queue the plugin logs one warning and keeps deciding
-  (and logging) without output.
 
 ## Terrain (WP-3.3a)
 
@@ -335,11 +306,10 @@ policy), `snapshot.rs` (what a mesh job reads).
   (world change, render distance, the options that ask for it). Each frame
   `updateRenderers` runs as vanilla runs it: every dirty section within 16
   blocks (nearest first) plus one more (the best by `RenderSorter`), once
-  per frame without a frame-rate limit, repeated until the limit's time is
-  up with one (1/120 or 1/40 s from `renderEndNanoTime`, taken at the start
-  of the frame: `terrain::mark_render_end` docs). The near ones are meshed at once, the far one on Bevy's
-  `AsyncComputeTaskPool`; in a browser, which has no other threads, all of
-  them at once, until 8 ms into the frame (`terrain` docs, "Without threads"). No separate chunk load/unload trigger: as
+  per frame without a frame-rate limit, repeated until 8 ms into the
+  frame (`terrain::MESH_SLICE`; vanilla's limit is 1/120 or 1/40 s from
+  `renderEndNanoTime`). All of them are
+  meshed at once, since a page has no other threads. No separate chunk load/unload trigger: as
   `ChunkCache` does, a rebuild loads (or generates) the 3×3 chunks around
   its section first, and blocks a populator writes into a neighbour arrive
   as marks.
@@ -849,22 +819,18 @@ from the jar's `/title/splashes.txt`, and draws the loading screen.
   only), Delete (with `GuiYesNo`). A world needing conversion is
   listed with "Must be converted!"; opening it fails (deferred, D3).
 - **Import** (D5, project-owned): the select-world screen's "Import..."
-  button (top right, 70 × 20, in the title band) opens a path box (typed
-  or pasted; `~/` is the home directory; Bevy has no native file dialog),
-  Import and Cancel. Import runs `import::import_world` (the whole folder
-  is read and checked first; a refusal copies nothing) and opens the world
-  as Play does; a refusal opens a `GuiErrorScreen`-style dialog: "Block id
+  button (top right, 70 × 20, in the title band) opens a screen that lets the
+  player choose a zip with a world's folder in it. `import::import_files` reads
+  and checks all of it first (a refusal keeps nothing) and the world opens as
+  Play does; a refusal opens a `GuiErrorScreen`-style dialog: "Block id
   N is not a Beta 1.7.3 block. First found in chunk (x, z) (…)" (or the
-  item id, or the file it cannot read), Back returns to the path. The copy
-  runs inside the click.
+  item id, or the file it cannot read), Back returns to the screen.
 - **Export** (D5, WP-4.5, project-owned): the select-world screen's
   "Export..." button (top left, 70 × 20, mirroring Import...; enabled
   while a world is selected) opens `export_world::GuiExportWorld` for the
-  selected world: a folder box (default `<data-dir>/exports`), Export and
-  Cancel. Export runs `export::export_from_game` inside the click; the
-  result dialog (`GuiExportResult`) says "World exported" with the path
-  (wrapped at `/`; a path too long for the room above the button keeps its
-  first piece, `.../` and its last pieces), the files, region files and chunks checked and the player position (Done:
+  selected world. Export runs `export::export_from_game`; the
+  result dialog (`GuiExportResult`) says "World exported" with the zip's name,
+  the files, region files and chunks checked and the player position (Done:
   the world list), or "Export refused" / "Export failed" with the problem
   and "Nothing was exported." (Back: the export screen). See "Export" below.
 - **Pause menu**: Back to game, Achievements, Statistics, Options..., Save
@@ -912,28 +878,20 @@ from the jar's `/title/splashes.txt`, and draws the loading screen.
 
 ## Export (WP-4.5)
 
-`export::export_world(saves_dir, name, target)` copies `saves/<name>` to
-`<target>/<name>` so that the real Beta 1.7.3 client can open it (the
-native format already is McRegion, D5: nothing is converted or stripped).
-In order: the target must be absent or an empty folder (never overwritten,
-never inside the world); the world is read into memory and validated
-(`mc_sim::save::import::validate` for `level.dat` and every block and item
-id, then McRegion version 19132, `SaveOldDir.loadWorldInfo`, and every
-chunk a region header lists must read back and load through
-`McRegionChunkLoader`; a truncated region file, which the import's scan
-lets through as vanilla would regenerate those chunks, is refused); its
-digest is taken (`export::WorldDigest`: blake3 of each loaded chunk's five
-arrays, the Tier S `chunk_digest` `"loaded"`, of its NBT tree, of the
-`level.dat` tree and of every file); the files are written through
-`std::fs` into a hidden staging folder `<target>/.mc_export-<name>-<pid>`,
-read back from disk, digested again and compared (`export::compare`, the
-first differing file or chunk); then the staging folder is renamed to
-`<target>/<name>`. Any failure removes the staging folder and the folders
-created for `<target>` (while empty).
-`export::export_from_game` saves the open world first
-(`World.try_save_world(true)`) when it is the one exported and flushes the
-region cache. How it was checked against the vanilla client:
-`docs/EXPORT.md`.
+An export is a zip of the world's folder, which the real Beta 1.7.3 client can
+open: the save format already is McRegion (D5), so nothing is converted or
+stripped. `export::export_from_game` saves the open world first
+(`World.try_save_world(true)`) when it is the one exported, and flushes the region
+cache. `world_zip::export_world_zip` reads the files, and `export::world_digest`
+checks them: `level.dat` and every block and item id
+(`mc_sim::save::import::validate`), McRegion version 19132,
+`SaveOldDir.loadWorldInfo`, and every chunk a region header lists must load
+through `McRegionChunkLoader`. A truncated region file, which the import lets
+through as vanilla would regenerate those chunks, is refused. The digest holds
+blake3 of each loaded chunk's five arrays (the Tier S `chunk_digest` `"loaded"`),
+of its NBT tree, of the `level.dat` tree and of every file. The zip is read back
+and compared before the player gets it. How exports were checked against the
+vanilla client: `docs/EXPORT.md`, `docs/GATEW_REVIEW.md` §4.
 
 ## Particles (WP-3.7a)
 
@@ -1197,15 +1155,12 @@ are drawn.
   `Gui` = the screen and HUD draws, `GuiFlush` = `flush_gui`, `Sky` = sky,
   clouds, weather, fog and selection, `Hand`). A new system that should
   count toward a phase adds that line.
-- `MC_PERF_LOG=1`, or `?perf-log` in the page's address, logs `perf: {json}`
+- `?perf-log` in the page's address logs `perf: {json}` to the browser's console
   every 5 seconds: the same figures for the frames since the last line, and
   the terrain counters. F3 costs time itself; this does not.
 - `dump_debug` also writes `perf` (`frame`, `update`, `phases.<name>`: each
   `n`, `min_ms`, `avg_ms`, `p95_ms`, `max_ms`; `startup`: `plugin_built_ms`,
-  `title_ms`, `in_game_ms`, from the process start) and `storage` (the
-  writes on the calling thread, the write-behind queue's region writes:
-  queued, coalesced, journaled, whole, unchanged, bytes, and the writer
-  thread's time).
+  `title_ms`, `in_game_ms`, from the start of the program).
 - `dump_debug` also writes `gaps` (WP-4.8, a project addition): the open
   world's `World::skipped_systems` and `World::unimplemented_hits` as
   `{name: times reached}` objects with sorted keys (`null` with no world;
@@ -1218,16 +1173,11 @@ are drawn.
   holds both: `[rust] frame` and `[rust] update` (min/avg/p95/max of the
   window, ms) and two lines of the phases' means (`sim ter ent`,
   `fx gui flush`).
-- `storage::FsStorage::with_write_behind` (the game's storage): `write`,
-  `rename` and `delete` are queued for a background thread in call order,
-  reads see the queued state, a region file is written once per batch and
-  only in its changed sectors, through a journal (module docs). Call
-  `storage::flush_writes()` before reading save files with anything but
-  the game's `Storage` (the game does before it exits). A failed queued
-  operation is logged and does not stop the next (RegionFile.java:233-234
-  prints and goes on); the first error per root comes back only from
-  `flush_writes()` / `FsStorage::flush_writes()`. If the writer thread
-  cannot start, operations run at once on the calling thread.
+- Saves (`cached_storage`, `platform::web_storage`): the files of the open world
+  are in memory; `write` and `delete` are queued and reach the browser's private
+  file system in call order. A region file is written only in its changed sectors,
+  through a journal, so a tab that dies leaves the old or the new version of each
+  file.
 
 ## Stats autosave and the dead player (WP-4.7)
 
@@ -1254,13 +1204,19 @@ are drawn.
 
 ## Scripted-input dev mode
 
-`--script file.json` runs a list of actions against the game instead of the
-keyboard and mouse. Real input devices are ignored, the window counts as
+A script is a list of actions that runs against the game instead of the
+keyboard and mouse. There is no command line: the test that drives the page
+(`tests/web`) sets `window.mcScript` before the page loads. Real input devices are ignored, the window counts as
 focused, and the desktop pointer is never grabbed. Input goes through the same
 LWJGL-shaped buffers as real input, so it takes vanilla's paths: key events are
 handled in the next `runTick`, mouse motion in the next frame's camera update.
 
-The file is `{"actions": [ ... ]}` (or just the array). Each action is an
+It is `{"actions": [ ... ]}`, which may also have `world`, `seed` and `username`.
+What it writes is kept in `window.mcScriptOutput.files` (a `Map` from path to
+bytes), and `window.mcScriptOutput.done` becomes true after the last action. An
+address cannot carry a script, so no link can play with a visitor's worlds.
+
+Each action is an
 object with `"action"` and its fields, plus optionally:
 
 - `"tick": n` — not before `ticksRan` has grown by `n` since the script
@@ -1277,7 +1233,7 @@ Actions run in order, as many per frame as are due.
 | `wheel` | `notches` | Wheel turns (positive = up) |
 | `look` | `yaw`, `pitch` | Sets the player's rotation absolutely (and its previous rotation, so nothing is interpolated). Yaw 0 faces south (+z), 90 west, ±180 north; pitch > 0 looks down |
 | `wait` | `ticks`, `frames`, `in_game` (any of them) | Waits that many game ticks / frames, and/or until a world is loaded with its player |
-| `screenshot` | `path` | Captures the window into a PNG (parent directories created); the script waits until it is written |
+| `screenshot` | `path` | Captures the window into a PNG; the script waits until it is written |
 | `dump` | `path` | Writes a JSON of the state: app state, `ticks_ran`, screen, focus, pause, third person, F3, the mouse-over, the world (dir, level name, seed, dimension, world time, loaded chunks, entities, spawn, rain) and the player (id, position, rotation, motion, on ground, health, dimension, hotbar slot, name, the portal state `in_portal` / `time_in_portal` / `time_until_portal`, `y_size`) |
 | `save` | — | `saveWorldIndirectly` (saves the world and the player now) |
 | `use_portal` | — | Dev: `Minecraft.usePortal()` at once. It bypasses `EntityPlayerSP.onLivingUpdate`'s portal timers: `timeUntilPortal` is not set to 10 and `timeInPortal` is not reset, so used while standing in a portal the arrival portal sends the player straight back (Gate 3 O2). The real path is walking into a portal (`key.forward`): `timeInPortal` rises 0.0125 a tick and `usePortal` runs at 1.0 (80 ticks), `timeUntilPortal` 10 keeps the arrival portal from firing until the player has been out of it for 10 ticks (EntityPlayerSP.java:39-69, EntityPlayer.java:811-817) |
@@ -1306,35 +1262,22 @@ Actions run in order, as many per frame as are due.
 | `chat` | `text` | Dev (WP-3.6b): `ingameGUI.addChatMessage(text)` |
 | `dump_inventory` | `path` | Dev (WP-3.6b): the player's 36 main and 4 armour slots and the cursor stack, each `[id, count, damage]` or null, as JSON |
 | `screenshot_frames` | `dir`, `frames` | Dev (WP-4.9): captures each of the next `frames` frames into `dir/fNNNNN.png` (NNNNN = the script's frame number) without waiting for the files, and appends a line per frame to `dir/frames.jsonl` (`frame`, `nanos`, `millis` (wall clock, to line up with the log), `state`, `ticks_ran`, `loading`, the loading screen's `title`, `message` and `progress`, `world`). Follow it with a `wait` long enough for the captures to land before `quit`. `dump_debug` also writes F3's right column (`right`: the memory lines) since WP-4.9 |
-| `export_world` | `name`, `path`, `report` (optional) | Dev (WP-4.5): exports `saves/<name>` to `<path>/<name>` (`export::export_from_game`: the open world is saved first when it is that world; then validated, copied and read back). In game the save is a full `saveWorld(true)`, which vanilla runs only on quit or a world change, so the run's later autosaves write other chunks than an unexported run would. With `report`, writes `{"ok": true, "report": {path, files, bytes, regions, chunks, digest}}` (the digest lists every file's and every chunk's blake3) or `{"ok": false, "error": …}` |
+| `export_world` | `name`, `report` (optional) | Dev (WP-4.5): exports `saves/<name>` as a zip, which the page downloads (`export::export_from_game`: the open world is saved first when it is that world). In game the save is a full `saveWorld(true)`, which vanilla runs only on quit or a world change, so the run's later autosaves write other chunks than an unexported run would. With `report`, writes `{"ok": true, "report": {…}}` (the digest lists every file's and every chunk's blake3) or `{"ok": false, "error": …}` |
 
-Example (put screenshots and dumps under `build/screens/`, which git ignores):
+Example, which leaves out `quit`, so that the page stays as it is:
 
 ```json
-{"actions": [
+{"world": "smoke", "seed": "123", "actions": [
   {"action": "wait", "in_game": true},
   {"action": "wait", "ticks": 60},
   {"action": "look", "yaw": 90, "pitch": 20},
   {"action": "key_down", "key": "key.forward"},
   {"action": "wait", "ticks": 20},
   {"action": "key_up", "key": "key.forward"},
-  {"action": "screenshot", "path": "build/screens/a.png"},
-  {"action": "dump", "path": "build/screens/a.json"},
-  {"action": "quit"}
+  {"action": "screenshot", "path": "a.png"},
+  {"action": "dump", "path": "a.json"}
 ]}
 ```
-
-```text
-cargo run -p mc-app -- --data-dir /tmp/mcdata --world smoke --seed 123 --script a.json
-```
-
-**In a browser** there is no command line. The test that drives the page
-(`tests/web`) sets `window.mcScript` before the page loads: the same object,
-which may also have `world`, `seed` and `username`. What the script writes is
-kept in `window.mcScriptOutput.files` (a `Map` from path to bytes), and
-`window.mcScriptOutput.done` becomes true after the last action. An address
-cannot carry a script, so no link can play with a visitor's worlds. End such a
-script without `quit`: the page stays as it is. `export_world` downloads its zip.
 
 ## Wave F fixes (WP-4.9)
 
@@ -1346,28 +1289,25 @@ original client (§13 there has the evidence):
   as `Game::render_view` does: the world's entity, else the detached copy
   the shell keeps after the world dropped a dead player. The Game Over
   screen shows the world's entities, the tile entities and the arm.
-- **F3's memory lines (P5).** `debug::process_memory` fills
-  `DebugSources::{max,total,free}_memory` from `/proc` (a quarter of the
-  physical memory as the JVM's default `-Xmx`, the resident set, its
-  file-backed part); elsewhere they read 0.
+- **F3's memory lines (P5)** read 0: a page does not know its memory. The
+  native client read them from `/proc`.
 - **The frame rate (P6).** See "Running" above.
 - **`portal.travel` (P7).** The tick's `UsePortal` is run by the frame
   driver after `sound::play_client_sounds_now` has put that tick's sound
-  calls through the `SoundManager` and started their static plays on
-  kira's audio thread, so the sound starts before the world change blocks
+  calls through the `SoundManager` and started their static plays, so the sound starts before the world change blocks
   the frame (EntityPlayerSP.java:58-59).
 - **Pipelines compile in the frame that needs them (P8, the exit
   segfault).** `mc-app` sets `RenderPlugin::synchronous_pipeline_compilation`:
   the first frame after a load draws the terrain (with `terrain.png`'s
   still fluid tiles: the title screen pauses the game, so no
   `updateDynamicTextures` has run yet), not two blank frames, and no
-  pipeline is compiling on a task-pool thread when the process exits. The
-  cost is a one-off hitch the first time a pipeline is needed. The flat
+  pipeline is compiling on a task-pool thread when the native process exits.
+  The cost is a one-off hitch the first time a pipeline is needed. The flat
   water and lava of the next frames are vanilla's too in a fresh process:
   `TextureWaterFX` and `TextureLavaFX` start from zeroed arrays and take
   seconds to develop (PARITY_CHECKLIST §13).
 - **No Power saver sleep and no `renderEndNanoTime` while a world loads**
-  (`terrain::power_saver_sleep`, `terrain::mark_render_end`): vanilla's
+  (`terrain::limit_frame_rate`, `terrain::mark_frame_start`): vanilla's
   `func_6255_d` blocks the loop that runs them.
 - **GL draws sample at the centroid** (`gl_material.wgsl`, as
   `terrain.wgsl`): under the cameras' MSAA an edge pixel's centre can lie
@@ -1375,8 +1315,9 @@ original client (§13 there has the evidence):
   preview's fire, stray texels at 3D icons' edges).
 - **The loading bar (P9)** was always drawn; `screenshot_frames` shows it.
   The achievement window is no longer drawn over the loading screen.
-- **`updateRenderers`' budget (P10)** starts at the end of the previous
-  frame (`terrain::mark_render_end` in `Last`), as `renderEndNanoTime`.
+- **`updateRenderers`' budget (P10)** started at the end of the previous
+  frame, as `renderEndNanoTime`. In a page it starts with the frame
+  (`terrain::mark_frame_start`), or waiting for the display would use it up.
 - **Pass 1 with fast graphics** is drawn nearest first (above).
 - **The inventory's player** is drawn by the renderers (above).
 - **Not done:** anaglyph's second eye (accepted) and a floating origin

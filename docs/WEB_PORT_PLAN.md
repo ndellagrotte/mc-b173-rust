@@ -1,6 +1,6 @@
 # WEB_PORT_PLAN: from native client to browser game
 
-**Status:** Phases 0 to 6 done, 2026-12-23. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
+**Status:** all phases done, 2026-12-24; released as v2.0.0. Amends `PLAN_v4.md`: D3 (native target), D6 (audio path), D8 (where Mojang's files come from). D1, D2, D5, D7 and D9 stand.
 
 **Goal:** the same Beta 1.7.3 singleplayer game, with the same proven parity, running from a static web page. The native client is retired once the web client passes Gate W.
 
@@ -240,6 +240,16 @@ CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD" \
 
 **Exit:** a tagged release produces a folder that runs from any static HTTPS host.
 
+**Results (2026-12-24)**
+
+- **Gate W passed.** `GATEW_REVIEW.md` has the evidence. The owner tried Safari and Chrome in macOS and approved.
+- **The last native commit** is `465cf1e`. `tests/web/README.md` says how to compare with it.
+- **Changed from item 1:** the tests use Puppeteer, since Playwright cannot drive an installed Firefox. A script comes from a variable the test sets in the page, not from the address: a link could otherwise play with a visitor's worlds.
+- **Changed from item 4:** `mc-app/build.rs` stays, for the 8 MB stack the game needs. The task-pool meshing went as well.
+- **Changed from item 5:** the host build keeps Bevy's `x11` feature, because `winit` does not compile on Linux without a display backend.
+- **Releases:** a `v*` tag puts the page on GitHub Pages and a zip of it on the release. Its addresses are relative, so it runs in any folder; the browser tests serve it from one.
+- **Download:** Pages compresses with gzip at best, so it is about 8.7 MB there, not 5. *Missed*, against the target of 6 MB.
+
 ## 4. Order and dependencies
 
 `0 → 1 → 2 → 3 → 7`. Phases 4, 5 and 6 can run in parallel after 1; phase 5 needs the files from 2, and the save measurements in 6 need 3. The largest risks sit in Phase 0 (WebGPU here) and Phase 3 (saves).
@@ -271,6 +281,6 @@ CI has no Mojang files, so browser tests that need the jar run locally; CI cover
 
 | # | Decide | By |
 |---|---|---|
-| 1 | **Where to host, and whether publicly.** `PLAN_v4.md` §7 relies on the repository being private, because the code is transcribed from decompiled source. A public page distributes that code in compiled form | Before any public deploy |
+| 1 | **Where to host, and whether publicly.** `PLAN_v4.md` §7 relies on the repository being private, because the code is transcribed from decompiled source. A public page distributes that code in compiled form. **Decided 2026-12-23:** GitHub Pages, publicly. The repository was public already | Before any public deploy |
 | 2 | Confirm the performance targets. **Confirmed 2026-12-23**, with 6 MB for the download | Start of Phase 6 |
-| 3 | Approve Gate W and the removal of native | Phase 7 |
+| 3 | Approve Gate W and the removal of native. **Approved 2026-12-24** | Phase 7 |

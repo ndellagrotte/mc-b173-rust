@@ -1,11 +1,11 @@
 # Gate W review (web port, Phase 7)
 
 Written 2026-12-23 for the owner's decision. Gate W is the point after which the
-native client is removed (`WEB_PORT_PLAN.md`, W1 and Phase 7). Nothing native has
-been deleted.
+native client is removed (`WEB_PORT_PLAN.md`, W1 and Phase 7).
 
-**Result: everything that can be tested on the dev machine passes. Safari and
-Chrome in macOS have not been tried; §5 is the list for that.**
+**Approved by the owner on 2026-12-24.** They ran the page in Safari and Chrome on
+their Mac: "everything works flawlessly". What they tried is not recorded point by
+point. Everything that can be tested on the dev machine passes.
 
 All of it ran on the dev machine: Apple M2, Fedora Asahi, Firefox 162 and Chrome
 for Testing 161, both without a window, at 854×480. `tests/web/README.md` says how
@@ -28,9 +28,9 @@ to repeat it. Pictures, logs and `compare/report.txt` are in `build/screens/gate
 | GW-10 | The original game opens a world exported by the browser, saved at zlib level 2 | **pass** from both | §4 |
 | GW-11 | Twelve views against the original game | **pass** | §4 |
 | GW-12 | Performance and size | **three misses, accepted by the owner** in Phase 6 | `PERF.md` §9 |
-| GW-13 | Safari 26+ and Chrome in macOS | **not done** | §5 |
+| GW-13 | Safari 26+ and Chrome in macOS | **pass**, by the owner | §5 |
 | GW-14 | Workspace: 1,241 tests, clippy for host and wasm32, `cargo fmt --check` | **pass** | run on this tree |
-| GW-15 | The new CI job (`web-page`) | **never run**: the branch is not pushed | the same tests pass here |
+| GW-15 | The new CI job (`web-page`) | **pass** | run 51490214482, on 465cf1e |
 
 ## 2. Pictures against native
 
@@ -87,7 +87,7 @@ takes its own screenshots.
   set into it, was exported and opened in the original. It shows the same scene.
   The files' zlib header is `78 5e`, a fast level.
 
-## 5. For the owner: Safari 26+ and Chrome in macOS
+## 5. The owner's list: Safari 26+ and Chrome in macOS
 
 Needs the built page, and a web server on the Mac: in the page's folder,
 `python3 -m http.server 8080`, then `http://localhost:8080`.
@@ -122,6 +122,6 @@ In each browser:
 
 ## 7. After approval
 
-The last native commit gets the tag `native-final`, and the removal follows in the
-steps of `WEB_PORT_PLAN.md`, Phase 7. After that, comparing with native means
-building that tag in a worktree and naming the binary with `MC_NATIVE`.
+The last native commit is `465cf1e`. The removal followed in the steps of
+`WEB_PORT_PLAN.md`, Phase 7. `tests/web/README.md` says how to compare with native
+after it.

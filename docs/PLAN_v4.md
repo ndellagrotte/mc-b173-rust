@@ -1,6 +1,8 @@
 # PLAN_v4 — Rust/Bevy rewrite of Minecraft Beta 1.7.3 (master plan)
 
 **Status:** v4, 2026-10-05. Supersedes `PLAN_v3.md` and everything before it.
+**Amended 2026-12-24 by `WEB_PORT_PLAN.md`:** the game runs in the browser, and the
+native client is gone. D3, D6 and D8 say below what changed.
 Agents follow this document. All owner decisions are settled; the plan is ready
 to execute from WP-0.1.
 
@@ -101,6 +103,8 @@ is available for it), texture packs, sky dimension, pre-McRegion world
 conversion. Agents that meet out-of-scope code cite it, skip it and tag the
 task `deferred`. Mobile targets are not planned; the template's mobile files
 are removed in WP-0.1.
+*Amended 2026-12-24:* (1) is done, and the target is now a web page (WebGPU) in
+place of a native program. (2) stands.
 
 **D4 — MinecraftOSS code may be copied, with attribution.**
 
@@ -142,6 +146,8 @@ binding for every rustup checkout and CI. Bevy **0.19**, as the template and the
 scaffolding already use; not upgraded before Gate 4. Audio through
 `bevy_kira_audio` (the template's choice; `bevy_audio` stays off). The oracle
 builds with `javac` from the installed JDK 25.
+*Amended 2026-12-24:* the game is built for `wasm32-unknown-unknown` with `trunk`.
+Sound goes through the browser's Web Audio; `bevy_kira_audio` is gone.
 
 **D7 — Rendering parity is visual, not structural.** The Java renderer is
 fixed-function immediate-mode GL. Game-data parts are transcribed (faces,
@@ -157,6 +163,9 @@ sound and music from a `resources/` directory (setting; default the Prism
 instance's). Nothing of Mojang's is embedded in the binary or committed. The
 template's `assets/` directory keeps only project-owned files (icons, shaders,
 fonts we make).
+*Amended 2026-12-24:* the page takes the sounds from a zip of the player's Prism
+instance, and downloads the jar from Mojang into the player's browser. Neither is
+embedded, committed or served by us.
 
 **D9 — Simulation purity.** `mc-core`, `mc-nbt` and `mc-sim` use no `std::fs`,
 `std::thread`, `std::time::{Instant,SystemTime}`, environment access, or the
@@ -573,7 +582,7 @@ and report it. Do not loosen the comparison.
 | `RenderBlocks` is one 3.4k-line file with shared state | Split by render type with the shared helpers landed first in the cubes task |
 | Agents "improve" quirks | §3.4 rule 6, reviewer checks against Java |
 | Agents read the web port by mistake (same class names, different behaviour) | Briefs give absolute paths; reviewer rejects citations outside the vanilla tree |
-| Decompiled Mojang code and assets in the tree | D8: `.reference/` git-ignored, nothing embedded, repository private |
+| Decompiled Mojang code and assets in the tree | D8: `.reference/` git-ignored, nothing embedded. *Corrected 2026-12-24:* the repository is public, and so is the page (owner's decision, 2026-12-23) |
 
 ---
 

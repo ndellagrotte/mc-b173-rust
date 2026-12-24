@@ -32,11 +32,21 @@ MC_CHROMIUM_ARGS="--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --enab
 
 `lib/server.mjs` serves the page on a port of its own, so every run is a fresh
 installation, and stands in for Mojang's server. `lib/browser.mjs` drives the
-page. The game itself is driven by scripts, the same as native's `--script`
-(`crates/mc-client/README.md`): the test sets `window.mcScript` before the page
-loads.
+page. The game itself is driven by scripts (`crates/mc-client/README.md`): the test
+sets `window.mcScript` before the page loads. The page is in a folder of its site, as
+on GitHub Pages.
 
 ## The comparison with native
+
+The native client was removed in version 2.0. To compare with it, build commit
+`465cf1e`, the last that has it, in a worktree of its own, and name the binary
+with `MC_NATIVE`:
+
+```sh
+git worktree add ../mc-native 465cf1e
+(cd ../mc-native && cargo build --release -p mc-app)
+export MC_NATIVE=$PWD/../mc-native/target/release/mc_b173
+```
 
 `compare.mjs` runs the stations of `docs/PARITY_CHECKLIST.md`
 (`lib/stations.mjs`) in the page and in the native client, and reports how far

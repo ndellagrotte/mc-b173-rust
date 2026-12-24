@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { readTree, until } from "./browser.mjs";
 import { INSTANCE, ROOT, temporary } from "./env.mjs";
 
-/** The binary: `cargo build --release -p mc-app` at the tag `native-final` or before. */
+/** The binary of commit 465cf1e or before (README.md, "The comparison with native"). */
 export const NATIVE = process.env.MC_NATIVE ?? join(ROOT, "target/release/mc_b173");
 
 /** Starts the compositor; `run` runs one game in it, and several may at once. */

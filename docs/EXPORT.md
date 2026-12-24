@@ -1,5 +1,11 @@
 # World export (WP-4.5)
 
+> **Since version 2.0 (2026-12-24)** an export is a zip that the browser downloads,
+> with the world's folder in it. There is no folder to choose any more, and the
+> staging folder of §1, steps 1, 4 and 6, is gone. The checks of step 3 are the
+> same, and step 5 compares the zip with the world. `GATEW_REVIEW.md` §4 has the
+> check in the original game. What follows is the record of the native version.
+
 Written 2026-10-09 for the owner's review. PLAN_v4 §5, Phase 4, row 4.5
 asks for an "Export" action, and for worlds written by the Rust game to be
 opened in the Prism client and checked (D5: "Export is planned, low priority:

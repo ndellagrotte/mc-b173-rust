@@ -7,63 +7,43 @@ source; Bevy is only the shell (window, input, rendering, UI, audio). Parity is
 proven by golden fixtures generated from the vanilla Java code running under a
 JVM oracle. Worlds use the vanilla McRegion format and open unchanged.
 
+**Play it: https://ndellagrotte.github.io/mc_b1.7.3-rust-rewrite/** It needs a
+browser with WebGPU and the files of your own copy of the game;
+[`docs/RUNNING.md`](docs/RUNNING.md) says how.
+
 ## Status
 
-**Phases 0-4 complete; Gate 4 ("vanilla parity on native") passed on
-2026-10-10 and is tagged v0.1.0.** Singleplayer is playable from the title
-screen: create, play, save, reload, import and export worlds, death and
-respawn, Nether portals. Every block, screen, mob and sound trigger has been
-compared side by side against the original client
-(`docs/PARITY_CHECKLIST.md`, `docs/GATE4_REVIEW.md`). See `docs/PLAN_v4.md` §5 for the phases and work
-packages.
+Singleplayer is complete, from the title screen to the Nether: create, play,
+save, import and export worlds. Every block, screen, mob and sound has been
+compared side by side with the original game (`docs/PARITY_CHECKLIST.md`,
+`docs/GATE4_REVIEW.md`), and the browser version with the native one that came
+before it (`docs/GATEW_REVIEW.md`). Multiplayer and texture packs are missing.
 
-## Requirements
-
-- Rust 1.99.0 via `rustup` (`rust-toolchain.toml` selects it; install rustup
-  from https://rustup.rs or your distro's `rustup` package, then run
-  `rustup show` in the checkout). `cargo` must be rustup's proxy: put
-  `~/.cargo/bin` before the distro's `/usr/bin/cargo` on PATH.
-- A JDK (21 or newer) to build and run the Java oracle that generates fixtures.
-- A Prism Launcher `b1.7.3` instance, launched at least once: the game reads
-  the client jar (textures and `lang/` files) and the `resources/` directory
-  (sounds and music) from it. Import `b1.7.3-mmc-instance/b1.7.3.zip` into
-  Prism to get one. **This project ships no Mojang assets** (the instance
-  export is two config files); the instance is auto-detected or given with
-  `--prism-instance`; see `docs/RUNNING.md`.
-- The read-only reference tree under `.reference/` for development; see
-  `docs/REFERENCES.md`. It is git-ignored and never committed.
-
-Since Phase 3 the game is playable from the title screen (create, import,
-play, save, reload; `docs/GATE3_REVIEW.md`). How to set up the Prism instance
-and the command-line flags: [`docs/RUNNING.md`](docs/RUNNING.md).
-Performance measurements and their method: [`docs/PERF.md`](docs/PERF.md).
+Since version 2.0 the game runs in the browser only. The last native version is
+[v0.1.1](https://github.com/ndellagrotte/mc_b1.7.3-rust-rewrite/releases/tag/v0.1.1);
+its worlds can be [moved over](docs/RUNNING.md#worlds-from-version-01).
 
 ## Build and run
 
+Rust comes through [`rustup`](https://rustup.rs), which reads the version and the
+targets from `rust-toolchain.toml`. `~/.cargo/bin` has to come before a `cargo` of
+your system on PATH. The page is built by [trunk](https://trunkrs.dev).
+
 ```
-cargo run -p mc-app
+trunk serve                                    # http://localhost:8080
+trunk build --release                          # the page to publish, in dist/web
 cargo test --workspace
-cargo clippy --workspace -- -Dwarnings
+cargo clippy --workspace --all-targets --all-features -- -Dwarnings
 ```
 
-The browser client (in progress, `docs/WEB_PORT_PLAN.md`) needs
-[trunk](https://trunkrs.dev) and a browser with WebGPU: `trunk serve`, then
-http://localhost:8080. On the first visit it asks for your zipped Prism
-`b1.7.3` instance folder and stores its sounds in the browser. Worlds are saved
-in the browser, for one tab at a time; the world screen imports and exports them
-as zips. Clearing the site's data deletes them. `trunk build --release` writes the
-page to publish to `dist/web`; have the host compress it (Brotli), which makes
-the download about a sixth of its size.
-
-Add `--features dev` to `cargo run` for Bevy dynamic linking during development.
-
-The release build is `cargo build --profile dist -p mc-app` (opt-level 3, LTO;
-`target/dist/mc_b173`), which `.github/workflows/release.yaml` packages for
-Linux, Windows and macOS with `docs/RUNNING.md`, `NOTICE`, `LICENSE` and
-`credits/`. Portable zips for Linux (AppImage) and Windows, each with a
-`data/` folder for saves and settings, are built locally with
-`tools/portable/build.sh` (macOS is wired but needs an Apple SDK; see
-`tools/portable/README.md` and `docs/RUNNING.md`).
+- **This project ships no Mojang assets.** On the first visit the page asks for a
+  zipped Prism Launcher `b1.7.3` instance, for the sounds, and downloads the client
+  jar from Mojang.
+- The Java oracle that generates the golden fixtures needs a JDK, 21 or newer, and
+  the read-only reference tree under `.reference/` (`docs/REFERENCES.md`). It is
+  git-ignored and never committed. The tests do not need it.
+- The browser tests are in [`tests/web`](tests/web/README.md); performance is in
+  [`docs/PERF.md`](docs/PERF.md).
 
 ## Layout
 
@@ -76,16 +56,16 @@ crates/
   mc-sim/                  the simulation: block, item, world, worldgen, entity, inventory, save
   mc-golden/               golden-fixture harness (serde, serde_json)
   mc-client/               Bevy shell: ClientPlugin
-  mc-app/                  the binary `mc_b173`: native (command line, icon) and browser entry points
-web/  Trunk.toml           the browser client's page and its build (docs/WEB_PORT_PLAN.md)
+  mc-app/                  the program in the page: setup, then the game
+web/  Trunk.toml           the page and its build
 tools/oracle/              Java harness sources; build.sh, regen.sh
-tools/portable/            local portable-zip builder (tools/portable/README.md)
+tools/parity/              opens worlds in the original game and takes pictures
 b1.7.3-mmc-instance/       Prism Launcher instance export to import (b1.7.3.zip: instance.cfg, mmc-pack.json)
 tests/golden/<area>/<name>/{scenario.json, expected.jsonl}
+tests/web/                 browser tests, and the comparison with the native version
 docs/                      PLAN_v*.md, ADRs, mappings.md, REFERENCES.md; handoff/ (Phase 4 orchestration records)
 credits/                   CREDITS.md, licenses/
 assets/                    project-owned files only
-build/                     icons, macOS .app template, Windows icon and installer
 .github/workflows/         ci.yml (+ golden-regen, soak), release.yaml
 .reference/                git-ignored inputs (docs/REFERENCES.md)
 ```
@@ -94,7 +74,7 @@ build/                     icons, macOS .app template, Windows icon and installe
 
 The master plan is [`docs/PLAN_v4.md`](docs/PLAN_v4.md). Earlier versions and
 the blueprint are kept in `docs/` as history.
-The proposed move to the browser is [`docs/WEB_PORT_PLAN.md`](docs/WEB_PORT_PLAN.md).
+The move to the browser is [`docs/WEB_PORT_PLAN.md`](docs/WEB_PORT_PLAN.md).
 
 ## Credits
 
@@ -108,7 +88,7 @@ The proposed move to the browser is [`docs/WEB_PORT_PLAN.md`](docs/WEB_PORT_PLAN
 redistributable provided its notice is preserved, which the file does) so that
 `mc_core::jmath` reproduces Java's `StrictMath` bit for bit.
 
-The window and application icons are the Bevy icon, used under its
+The page's icon is the Bevy icon, used under its
 [MIT licence](credits/licenses/Bevy_MIT_License.md).
 
 ## Licence
