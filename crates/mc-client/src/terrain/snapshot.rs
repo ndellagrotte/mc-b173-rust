@@ -1,11 +1,10 @@
-//! The read-only world copy a mesh job draws from: vanilla's `ChunkCache`
+//! The read-only world copy a section is meshed from: vanilla's `ChunkCache`
 //! (ChunkCache.java), the `IBlockAccess` that `WorldRenderer.updateRenderer`
 //! hands to `RenderBlocks` (WorldRenderer.java:100-101).
 //!
 //! # Contents
 //!
-//! Built on the main thread from the [`World`] ([`ChunkSnapshot::build`]),
-//! then moved into a task on Bevy's `AsyncComputeTaskPool`:
+//! Built from the [`World`] ([`ChunkSnapshot::build`]):
 //!
 //! - block ids, metadata, sky light and block light of a box: the blocks to
 //!   draw grown by [`MARGIN`] on every side. `RenderBlocks` reads at most

@@ -33,11 +33,8 @@
 //!
 //! Here a rebuild is a snapshot of the world ([`super::snapshot`]) taken at
 //! the moment vanilla runs `updateRenderer` (loading the chunks around it as
-//! `ChunkCache` does) and meshed by [`update_renderer`]: the near ones at
-//! once (vanilla's latency: an edit shows the same frame), the far one on
-//! Bevy's `AsyncComputeTaskPool`. A renderer keeps drawing its previous
-//! mesh until the new one is in; a renderer moved meanwhile drops the late
-//! result.
+//! `ChunkCache` does) and meshed by [`update_renderer`] at once, so an edit shows
+//! the same frame.
 //!
 //! # Drawing
 //!
@@ -99,11 +96,6 @@ pub struct WorldRenderer {
     pub is_initialized: bool,
     /// `tileEntityRenderers`: the special-render tile entities in the section.
     pub tile_entity_renderers: Vec<[i32; 3]>,
-    /// Bumped by every move ([`WorldRenderer::set_position`]): a mesh job
-    /// started before the move is dropped.
-    pub generation: u64,
-    /// The serial of the last rebuild applied.
-    pub applied_serial: u64,
 }
 
 impl WorldRenderer {
@@ -129,8 +121,6 @@ impl WorldRenderer {
             is_chunk_lit: false,
             is_initialized: false,
             tile_entity_renderers: Vec::new(),
-            generation: 0,
-            applied_serial: 0,
         };
         r.set_position(x, y, z);
         r.needs_update = false;
@@ -166,7 +156,6 @@ impl WorldRenderer {
                 ((var2 + self.size) as f32 + var4) as f64,
                 ((var3 + self.size) as f32 + var4) as f64,
             );
-            self.generation += 1;
             self.mark_dirty();
         }
     }

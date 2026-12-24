@@ -6,7 +6,7 @@
 //! | [`render_blocks`] | `RenderBlocks` | the shared state, the dispatch by render type, standard cubes with and without AO, the faces, `renderBlockUsingTexture`, `renderBlockOnInventory` ([`render_blocks::render_block_as_item`]) |
 //! | [`fluids`], [`plants`], [`special`] | `RenderBlocks` | the other render types, one file per owner (WP-3.3b, 3.3c, 3.3d); stubs until filled |
 //! | [`blocks`] | `Block` | the block methods the renderer calls, on a snapshot |
-//! | [`snapshot`] | `ChunkCache` | the world copy a mesh job reads |
+//! | [`snapshot`] | `ChunkCache` | the world copy a section is meshed from |
 //! | [`tessellator`] | `Tessellator` | colour, normal and translation state, the quads |
 //! | [`world_renderer`] | `WorldRenderer`, `RenderGlobal`, `RenderSorter`, `EntitySorter` | sections, rebuild scheduling, sorting, the F3 counters |
 //! | [`frustum`] | `ClippingHelper(Impl)`, `Frustrum` | the frustum test |
@@ -21,11 +21,7 @@
 //! queued (`IWorldAccess`: `markBlockAndNeighborsNeedsUpdate`,
 //! `markBlockRangeNeedsUpdate`, `updateAllRenderers`), `loadRenderers` when
 //! the render distance, graphics or AO changed, `clipRenderersByFrustrum`,
-//! `updateRenderers` (with the frame-rate limit's time budget; the loop also
-//! stops once [`max_pending_jobs`] jobs are in flight, since a far rebuild
-//! here costs only a snapshot and a task where vanilla meshed it inside the
-//! budget), finished
-//! mesh jobs, `sortAndRender` for both passes (the visibility of the
+//! `updateRenderers` (within a time budget, below), `sortAndRender` for both passes (the visibility of the
 //! section entities, the F3 line `RenderGlobal.getDebugInfoRenders` into
 //! [`crate::debug::DebugSources::renders`]). [`draw_block_breaking`] then
 //! places the crack overlay; [`update_terrain_materials`] keeps the fog and
@@ -54,16 +50,15 @@
 //! vanilla's own frustum flag hides the ones it would not draw
 //! ([`frustum`] docs).
 //!
-//! # Without threads
+//! # The time budget
 //!
-//! In a browser the task pool's jobs would run on the main thread too, after
-//! the frame and with no limit. There ([`platform::MESH_SLICE`]) every section
-//! is meshed where `updateRenderers` picks it, as in vanilla, so the time
-//! budget covers all of the work. The budget is counted from the frame's start
-//! ([`mark_render_end`] runs in `First`), since the wait for the display would
-//! use it up, and is the same at every frame-rate limit: "Max FPS" has no
-//! budget and one call a frame, which is enough only when frames are uncapped.
-//! At least one far section is rebuilt in every frame.
+//! Every section is meshed where `updateRenderers` picks it, as in vanilla, on
+//! the page's only thread. A frame does so for [`MESH_SLICE`] from its start:
+//! the wait for the display would use up a budget counted from
+//! `renderEndNanoTime` as vanilla's is (EntityRenderer.java:364-378). The budget
+//! is the same at every frame-rate limit: vanilla's "Max FPS" has none and
+//! makes one call a frame, which is enough only when frames are uncapped. At
+//! least one far section is rebuilt in every frame.
 //!
 //! # For WP-3.5b
 //!
@@ -89,7 +84,6 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use bevy::winit::WinitSettings;
 use mc_sim::world::events::WorldEvent;
 
@@ -166,17 +160,15 @@ pub struct TerrainStats {
     pub rebuilds_this_frame: u32,
     /// Since the world was loaded.
     pub rebuilds_total: u64,
-    /// Mesh jobs on the task pool.
-    pub pending_jobs: usize,
     /// Sections drawing pass 0 / pass 1.
     pub drawn: [i32; 2],
     /// Renderers waiting in `worldRenderersToUpdate`.
     pub to_update: usize,
-    /// Time spent copying snapshots on the main thread since the world was
+    /// Time spent copying snapshots since the world was
     /// loaded, in nanoseconds.
     pub snapshot_nanos_total: u64,
     /// Time spent meshing (`updateRenderer` on a snapshot) since the world
-    /// was loaded, on whichever thread ran it, in nanoseconds.
+    /// was loaded, in nanoseconds.
     pub mesh_nanos_total: u64,
     /// [`terrain_frame`]'s own time this frame, in nanoseconds.
     pub frame_nanos: u64,
@@ -188,7 +180,6 @@ impl TerrainStats {
         serde_json::json!({
             "rebuilds_this_frame": self.rebuilds_this_frame,
             "rebuilds_total": self.rebuilds_total,
-            "pending_jobs": self.pending_jobs,
             "drawn": self.drawn,
             "to_update": self.to_update,
             "snapshot_ms_total": self.snapshot_nanos_total as f64 / 1e6,
@@ -196,14 +187,6 @@ impl TerrainStats {
             "terrain_frame_ms": self.frame_nanos as f64 / 1e6,
         })
     }
-}
-
-/// A mesh job on the task pool.
-struct PendingJob {
-    renderer: usize,
-    generation: u64,
-    serial: u64,
-    task: Task<BuiltSection>,
 }
 
 /// A rebuilt section, meshed.
@@ -223,15 +206,11 @@ pub struct Terrain {
     pub global: RenderGlobalTerrain,
     /// The draws of each renderer ([`SectionMesh::slot`]).
     entities: Vec<[Option<Entity>; 3]>,
-    /// Jobs in flight.
-    pending: Vec<PendingJob>,
-    /// The last job serial.
-    serial: u64,
     /// The snapshot template of the current world.
     template: Option<SnapshotTemplate>,
-    /// `EntityRenderer.renderEndNanoTime`, taken at the end of the frame
-    /// ([`mark_render_end`]); left alone while a world loads.
-    render_end_nano_time: i64,
+    /// When the frame started ([`mark_frame_start`]); left alone while a
+    /// world loads.
+    frame_start_nanos: i64,
     /// The settings the grid was built with: fancy graphics, AO.
     built_with: Option<(bool, bool)>,
     /// Fast graphics: each renderer's own pass-1 material and its sort
@@ -266,7 +245,8 @@ impl Plugin for TerrainPlugin {
             .init_resource::<TerrainTileEntities>()
             .init_resource::<TerrainStats>()
             .add_systems(Startup, spawn_terrain_handles)
-            .add_systems(Last, power_saver_sleep.after(crate::perf::perf_frame_end))
+            .add_systems(First, mark_frame_start)
+            .add_systems(Last, limit_frame_rate.after(crate::perf::perf_frame_end))
             .add_systems(
                 Update,
                 (terrain_frame, draw_block_breaking, update_terrain_materials)
@@ -275,11 +255,6 @@ impl Plugin for TerrainPlugin {
                     .after(sky::compute_render_frame)
                     .after(TexturesSet),
             );
-        if platform::MESH_SLICE.is_some() {
-            app.add_systems(First, mark_render_end);
-        } else {
-            app.add_systems(Last, mark_render_end.after(power_saver_sleep));
-        }
     }
 }
 
@@ -290,98 +265,34 @@ fn same_maps(a: &Colorizers, b: &Colorizers) -> bool {
         && std::sync::Arc::ptr_eq(&a.water, &b.water)
 }
 
-/// The most mesh jobs in flight before `updateRenderers`' time-budget loop
-/// stops early: 16 per task-pool thread (finished jobs are collected once a
-/// frame, and a thread meshes about that many sections in a 60 Hz frame).
-fn max_pending_jobs() -> usize {
-    AsyncComputeTaskPool::get().thread_num().max(1) * 16
-}
+/// How long after its start a frame may go on rebuilding sections, in
+/// nanoseconds (module docs). What is left of a 60 Hz frame is for drawing it.
+const MESH_SLICE: i64 = 8_000_000;
 
-/// `renderEndNanoTime = System.nanoTime()` (EntityRenderer.java:390):
-/// vanilla takes it when `renderWorld` returns (after the Power saver
-/// sleep), before the GUI overlay and the next frame's `Display.update` and
-/// ticks, and gives the next frame's `updateRenderers` until `1/120` (or
-/// `1/40`) s after it (EntityRenderer.java:364-378). Here it is taken at the
-/// end of the frame (`Last`, after [`power_saver_sleep`]): the next frame's
-/// budget then holds what vanilla's holds, the wait for the GPU (Bevy's
-/// extract waits for the previous frame's render, as `Display.update`
-/// waits for the swap) and the ticks, but not the frame's own GUI, drawn
-/// after the world in both. (Until WP-4.9 it was taken at the next
-/// `First`, which kept the vsync wait out of the budget while vsync was
-/// the default; with `--vsync on` the wait now uses up the budget and
-/// `updateRenderers` runs about once a frame, as vanilla's would with the
-/// driver's vsync forced on.) A browser takes it at `First` after all
-/// (module docs, "Without threads").
+/// Takes the time the budget is counted from (module docs, "The time budget").
 ///
 /// Not while a world loads: `func_6255_d` blocks the run loop, so no
 /// `updateCameraAndRender` runs and the first frame after the load sees the
 /// time taken before it (Minecraft.java:1294, :1346-1378,
 /// LoadingScreenRenderer.java:59-122).
-// src: EntityRenderer.java:364-391
-pub fn mark_render_end(game: NonSend<Game>, mut terrain: ResMut<Terrain>) {
+pub fn mark_frame_start(game: NonSend<Game>, mut terrain: ResMut<Terrain>) {
     if game.pending.is_some() {
         return;
     }
-    terrain.render_end_nano_time = clock::nano_time();
+    terrain.frame_start_nanos = clock::nano_time();
 }
 
-/// The frame-rate limit's sleep: only "Power saver" (`limitFramerate` 2,
-/// 40 fps) sleeps, until `1/40` s after the previous `renderEndNanoTime`
-/// (and 10 ms more when that time has passed and no world is open, a
-/// quirk of the menu branch), if that is between 0 and 500 ms; "Balanced"
-/// (the default) and "Max" never sleep, so vanilla runs uncapped there
-/// (the window does not wait for the display either: b1.7.3 never turns
-/// LWJGL's vsync on). Vanilla sleeps before taking `renderEndNanoTime` and
-/// drawing the GUI; here the sleep ends the frame (`Last`), right before
-/// [`mark_render_end`] takes the time, which gives the same period. The
-/// binary's `--vsync on` additionally waits for the display. A browser page
-/// cannot sleep and skips frames instead
-/// ([`platform::limit_frame_rate`]). No sleep on the
-/// loading screen's frames: vanilla's `func_6255_d` blocks the run loop, so
+/// The frame-rate limit: "Power saver" (`limitFramerate` 2) runs at 40 fps,
+/// where vanilla sleeps; "Balanced" (the default) and "Max" have no limit but
+/// the browser's, the display's refresh rate. A page cannot sleep and skips
+/// frames instead ([`platform::limit_frame_rate`]). Not on the loading
+/// screen's frames: vanilla's `func_6255_d` blocks the run loop, so
 /// `updateCameraAndRender` (and its sleep) does not run while a world loads
 /// (Minecraft.java:1294, :1346-1378, LoadingScreenRenderer.java:59-122).
 // src: EntityRenderer.java:364-372, :381-391, :403-416
-pub fn power_saver_sleep(
-    game: NonSend<Game>,
-    terrain: Res<Terrain>,
-    mut winit: ResMut<WinitSettings>,
-) {
-    let loading = game.pending.is_some();
-    let limit = game.game_settings.limit_framerate;
-    let sleep_ms = if loading {
-        None
-    } else {
-        power_saver_sleep_ms(
-            limit,
-            game.the_world.is_some(),
-            terrain.render_end_nano_time,
-            clock::nano_time(),
-        )
-    };
-    platform::limit_frame_rate(
-        winit.bypass_change_detection(),
-        limit == 2 && !loading,
-        sleep_ms,
-    );
-}
-
-/// [`power_saver_sleep`]'s arithmetic: the milliseconds to sleep, if any.
-// src: EntityRenderer.java:364-372, :381-391, :403-416
-pub fn power_saver_sleep_ms(
-    limit_framerate: i32,
-    world: bool,
-    render_end_nano_time: i64,
-    now: i64,
-) -> Option<i64> {
-    if limit_framerate != 2 {
-        return None;
-    }
-    let var7: i64 = 40;
-    let mut var8 = (render_end_nano_time + 1_000_000_000 / var7 - now) / 1_000_000;
-    if !world && var8 < 0 {
-        var8 += 10;
-    }
-    (var8 > 0 && var8 < 500).then_some(var8)
+pub fn limit_frame_rate(game: NonSend<Game>, mut winit: ResMut<WinitSettings>) {
+    let limited = game.game_settings.limit_framerate == 2 && game.pending.is_none();
+    platform::limit_frame_rate(winit.bypass_change_detection(), limited);
 }
 
 /// Creates the materials and the crack overlay's entity.
@@ -427,7 +338,7 @@ fn spawn_terrain_handles(
 }
 
 impl Terrain {
-    /// Despawns every section draw and forgets the jobs.
+    /// Despawns every section draw.
     fn clear_entities(&mut self, commands: &mut Commands) {
         for slots in self.entities.drain(..) {
             for e in slots.into_iter().flatten() {
@@ -435,7 +346,6 @@ impl Terrain {
             }
         }
         self.pass1.clear();
-        self.pending.clear();
     }
 }
 
@@ -649,12 +559,11 @@ pub fn terrain_frame(
     };
     let partial = g.timer.render_partial_ticks;
     let s = &g.game_settings;
-    let (rd, fancy, ao, anaglyph, limit) = (
+    let (rd, fancy, ao, anaglyph) = (
         s.render_distance,
         s.fancy_graphics,
         s.ambient_occlusion,
         s.anaglyph,
-        s.limit_framerate,
     );
     let view_pos = [view.pos.x, view.pos.y, view.pos.z];
     let world = g.the_world.as_mut().expect("checked");
@@ -700,26 +609,14 @@ pub fn terrain_frame(
         anaglyph,
         flat_translucent: ao && !fancy,
     };
-    let var7: i64 = match limit {
-        1 => 120,
-        2 => 40,
-        _ => 200,
-    };
-    let var2 = match platform::MESH_SLICE {
-        Some(slice) => t.render_end_nano_time + slice,
-        None if limit == 0 => 0,
-        None => t.render_end_nano_time + 1_000_000_000 / var7,
-    };
+    let until = t.frame_start_nanos + MESH_SLICE;
     let template = t.template.take().expect("set above");
-    let max_jobs = max_pending_jobs();
     let mut rebuilt = 0i32;
     loop {
         let (done, list) = t.global.update_renderers(view_pos, false);
         for i in list {
             let r = &mut t.global.world_renderers[i];
             let pos = [r.pos_x, r.pos_y, r.pos_z];
-            let near = r.distance_to_entity_squared(view_pos) <= 256.0;
-            let generation = r.generation;
             // updateRenderer() does nothing for a clean renderer; the caller
             // clears needsUpdate either way.
             // src: WorldRenderer.java:82, RenderGlobal.java:1010-1011, :1027-1028
@@ -741,42 +638,22 @@ pub fn terrain_frame(
                 ChunkLoad::ChunkCache,
             );
             stats.snapshot_nanos_total += (clock::nano_time() - snap_t0).max(0) as u64;
-            t.serial += 1;
-            let serial = t.serial;
-            if near || platform::MESH_SLICE.is_some() {
-                let built = build_section(&snap, pos, settings);
-                t.global.world_renderers[i].applied_serial = serial;
-                apply_section(
-                    t,
-                    stats,
-                    i,
-                    built,
-                    fancy,
-                    &mut commands,
-                    &mut meshes,
-                    &handles,
-                );
-            } else {
-                let task = AsyncComputeTaskPool::get()
-                    .spawn(async move { build_section(&snap, pos, settings) });
-                t.pending.push(PendingJob {
-                    renderer: i,
-                    generation,
-                    serial,
-                    task,
-                });
-            }
+            let built = build_section(&snap, pos, settings);
+            apply_section(
+                t,
+                stats,
+                i,
+                built,
+                fancy,
+                &mut commands,
+                &mut meshes,
+                &handles,
+            );
         }
-        if done || var2 == 0 {
+        if done {
             break;
         }
-        // Project choice: vanilla's far rebuild costs its meshing time within
-        // the budget; here it is a snapshot and a task, so the loop also stops
-        // once enough jobs are in flight (module docs, "Each frame").
-        if t.pending.len() >= max_jobs {
-            break;
-        }
-        let var20 = var2 - clock::nano_time();
+        let var20 = until - clock::nano_time();
         if !(0..=1_000_000_000).contains(&var20) {
             break;
         }
@@ -784,31 +661,6 @@ pub fn terrain_frame(
 
     t.template = Some(template);
     g.chunks_updated = g.chunks_updated.wrapping_add(rebuilt);
-
-    // Finished jobs.
-    let mut still = Vec::with_capacity(t.pending.len());
-    for mut job in std::mem::take(&mut t.pending) {
-        match check_ready(&mut job.task) {
-            Some(built) => {
-                let r = &t.global.world_renderers[job.renderer];
-                if r.generation == job.generation && job.serial > r.applied_serial {
-                    t.global.world_renderers[job.renderer].applied_serial = job.serial;
-                    apply_section(
-                        t,
-                        stats,
-                        job.renderer,
-                        built,
-                        fancy,
-                        &mut commands,
-                        &mut meshes,
-                        &handles,
-                    );
-                }
-            }
-            None => still.push(job),
-        }
-    }
-    t.pending = still;
 
     // sortAndRender(view, 0) and (view, 1).
     // src: EntityRenderer.java:498, :526/:543
@@ -846,7 +698,6 @@ pub fn terrain_frame(
         tile_entities.tile_entities = t.global.tile_entities.clone();
         tile_entities.render_entities_startup_counter = t.global.render_entities_startup_counter;
     }
-    stats.pending_jobs = t.pending.len();
     stats.drawn = [d0, d1];
     stats.to_update = t.global.world_renderers_to_update.len();
     stats.frame_nanos = (clock::nano_time() - frame_t0).max(0) as u64;
@@ -1008,27 +859,5 @@ pub fn update_terrain_materials(
             m.params.textured = u32::from(tex.is_some());
             m.texture = tex.clone();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_power_saver_sleeps() {
-        let ms = 1_000_000i64;
-        // Balanced (1) and Max (0): never.
-        assert_eq!(power_saver_sleep_ms(1, true, 0, 3 * ms), None);
-        assert_eq!(power_saver_sleep_ms(0, false, 0, 3 * ms), None);
-        // Power saver: until 25 ms after the last renderEndNanoTime.
-        assert_eq!(power_saver_sleep_ms(2, true, 0, 3 * ms), Some(22));
-        assert_eq!(power_saver_sleep_ms(2, true, 0, 25 * ms), None);
-        assert_eq!(power_saver_sleep_ms(2, true, 0, 30 * ms), None);
-        // The menu branch adds 10 ms once the time has passed.
-        assert_eq!(power_saver_sleep_ms(2, false, 0, 30 * ms), Some(5));
-        assert_eq!(power_saver_sleep_ms(2, false, 0, 40 * ms), None);
-        // At most 500 ms (a clock jump).
-        assert_eq!(power_saver_sleep_ms(2, true, 600 * ms, 0), None);
     }
 }

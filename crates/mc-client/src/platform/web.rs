@@ -172,14 +172,14 @@ pub fn local_time(millis: i64) -> LocalTime {
     }
 }
 
-/// The frame-rate limit ([`crate::terrain::power_saver_sleep`]). A page
+/// The frame-rate limit ([`crate::terrain::limit_frame_rate`]). A page
 /// cannot sleep, so while `limited` it leaves out animation frames instead, to
 /// have 40 a second.
 ///
 /// The event loop itself always runs once per animation frame, also without
 /// the focus: a timer would leave no frame to save in when the page goes
 /// (`page.js`).
-pub fn limit_frame_rate(settings: &mut WinitSettings, limited: bool, _sleep_ms: Option<i64>) {
+pub fn limit_frame_rate(settings: &mut WinitSettings, limited: bool) {
     limit_frames(if limited { 40 } else { 0 });
     let always = UpdateMode::Continuous;
     if settings.focused_mode != always || settings.unfocused_mode != always {
@@ -200,11 +200,6 @@ pub fn page_parameter(name: &str) -> bool {
 pub fn sound_log_wanted() -> bool {
     page_parameter("sound-log")
 }
-
-/// How long after its start a frame may go on rebuilding terrain sections, in
-/// nanoseconds ([`crate::terrain`], "Without threads"). A page has one thread,
-/// and what is left of a 60 Hz frame is for drawing it.
-pub const MESH_SLICE: Option<i64> = Some(8_000_000);
 
 /// Whether the performance counters are to be logged ([`crate::perf::perf_log`]),
 /// to the browser's console: `?perf-log` in the address.

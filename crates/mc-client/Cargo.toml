@@ -13,19 +13,21 @@ bevy.workspace = true
 # PNG decoding of the jar's textures (D8: read at runtime, never embedded).
 image = { workspace = true, features = ["png"] }
 log.workspace = true
-# The scripted-input dev mode's script and dump files (WP-3.1).
+# The scripted-input dev mode's scripts and dumps (WP-3.1).
 serde.workspace = true
 serde_json.workspace = true
 zip.workspace = true
 # The world export's chunk digests (WP-4.5, export.rs): the same blake3 as
 # the Tier S `chunk_digest` lines of mc-golden.
 blake3.workspace = true
-# The clocks: `std::time` on native targets, `performance.now()` and
-# `Date.now()` in a browser, where std's panic (docs/WEB_PORT_PLAN.md).
+# The clocks: `performance.now()` and `Date.now()`, where std's panic
+# (docs/WEB_PORT_PLAN.md); `std::time` on the host.
 web-time = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-bevy = { workspace = true, features = ["multi_threaded", "system_clipboard", "wayland", "x11"] }
+# For the unit tests: winit does not compile on Linux without a display
+# backend. This one needs no system packages.
+bevy = { workspace = true, features = ["x11"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The browser half of `platform`: `Date`, downloads, the private file system.

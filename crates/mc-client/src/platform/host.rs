@@ -87,7 +87,7 @@ pub fn local_time(millis: i64) -> LocalTime {
 }
 
 /// No limit.
-pub fn limit_frame_rate(_settings: &mut WinitSettings, _limited: bool, _sleep_ms: Option<i64>) {}
+pub fn limit_frame_rate(_settings: &mut WinitSettings, _limited: bool) {}
 
 /// The mouse is always there, and there is no page.
 pub fn take_page_input() -> PageInput {
@@ -124,9 +124,6 @@ pub fn clipboard_text(_clipboard: &mut Clipboard) -> Option<String> {
 pub fn sound_log_wanted() -> bool {
     false
 }
-
-/// See `web`'s.
-pub const MESH_SLICE: Option<i64> = None;
 
 /// No.
 pub fn perf_log_wanted() -> bool {
