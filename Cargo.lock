@@ -2852,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "mc-app"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bevy",
  "console_error_panic_hook",
@@ -2865,7 +2865,7 @@ dependencies = [
 
 [[package]]
 name = "mc-client"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bevy",
  "blake3",
@@ -2885,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "mc-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "libm",
  "mc-golden",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "mc-golden"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "blake3",
  "mc-nbt",
@@ -2904,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "mc-nbt"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "flate2",
  "mc-golden",
@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "mc-sim"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "mc-core",
  "mc-golden",

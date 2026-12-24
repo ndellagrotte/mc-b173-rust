@@ -101,7 +101,7 @@ has the page as `mc_b173_<version>_web.zip`. Unpack it into any folder of any
 static web server. Browsers allow WebGPU only over HTTPS and on `localhost`:
 
 ```sh
-cd mc_b173_v2.0.0_web
+cd mc_b173_v2.1.0_web
 python3 -m http.server 8080        # then http://localhost:8080
 ```
 
