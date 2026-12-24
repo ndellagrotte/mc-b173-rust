@@ -29,11 +29,11 @@
 //!   and a second row of sound stations. A separate world, so the
 //!   screenshots taken on `parity` stay valid.
 //! - `OUT_DIR/views.json`: the camera points (`name`, `world`, feet `x`,
-//!   `y`, `z`, `yaw`, `pitch`, `time`, `what`) that
-//!   `build/screens/wp41/scripts/mkviews.py` turns into one world copy per
-//!   view (only the player's position, rotation and the world time change),
-//!   so that both clients load exactly the same bytes and the vanilla
-//!   client needs no teleport command.
+//!   `y`, `z`, `yaw`, `pitch`, `time`, `what`).
+//! - `OUT_DIR/views/<name>/level.dat`: per view, the `level.dat` of a copy of
+//!   its world. Only the player's position, rotation and a few items, the
+//!   weather, the time and the level's name differ, so that every client loads
+//!   exactly the same bytes and the vanilla client needs no teleport command.
 //!
 //! Blocks are placed with `setBlockAndMetadata` and the metadata forced
 //! again (the client's `set_block` `raw` dev path): `onBlockAdded` runs (it
@@ -50,6 +50,7 @@
 
 use std::path::{Path, PathBuf};
 
+use mc_nbt::{Tag, TagType};
 use mc_sim::entity::data_watcher::WatchValue;
 use mc_sim::entity::painting::{self, EnumArt};
 use mc_sim::entity::player::new_entity_player_sp;
@@ -218,7 +219,7 @@ impl Views {
         }));
     }
 
-    /// The last view gets extra fields for `mkviews.py` (`hotbar`: slot ->
+    /// The last view gets extra fields for [`write_view`] (`hotbar`: slot ->
     /// `[id, count, damage]`; `raining`: bool).
     fn extra(&mut self, key: &str, value: Value) {
         if let Some(Value::Object(m)) = self.0.last_mut() {
@@ -2350,6 +2351,62 @@ fn build_nether(out: &Path, views: &mut Views) {
     });
 }
 
+/// Writes a view's `level.dat` (module docs).
+fn write_view(out: &Path, view: &Value) {
+    let name = view["name"].as_str().expect("a name");
+    let world = view["world"].as_str().expect("a world");
+    let base = std::fs::read(out.join(world).join("level.dat")).expect("read level.dat");
+    let (root, mut tag) = mc_nbt::read_gzip(&base).expect("level.dat");
+    let data = tag.as_compound_mut().and_then(|t| t.get_mut("Data"));
+    let data = data.and_then(Tag::as_compound_mut).expect("Data");
+    data.insert("LevelName".into(), Tag::String(name.into()));
+    data.insert(
+        "Time".into(),
+        Tag::Long(view["time"].as_i64().expect("time")),
+    );
+    for (key, timer) in [("raining", "rainTime"), ("thundering", "thunderTime")] {
+        if view[key] == json!(true) {
+            data.insert(key.into(), Tag::Byte(1));
+            data.insert(timer.into(), Tag::Int(500_000));
+        }
+    }
+    let player = data.get_mut("Player").and_then(Tag::as_compound_mut);
+    let player = player.expect("Player");
+    let num = |key: &str| view[key].as_f64().expect("a number");
+    // The saved y is 3.25 above the feet, as in the world's own level.dat.
+    let list = |elem, items| Tag::List { elem, items };
+    let pos = [num("x"), num("y") + 3.25, num("z")].map(Tag::Double);
+    player.insert("Pos".into(), list(TagType::Double, pos.to_vec()));
+    let rotation = [num("yaw"), num("pitch")].map(|v| Tag::Float(v as f32));
+    player.insert("Rotation".into(), list(TagType::Float, rotation.to_vec()));
+    let Some(Tag::List { items, .. }) = player.get_mut("Inventory") else {
+        panic!("Inventory");
+    };
+    let slot = |item: &Tag| match item.get("Slot") {
+        Some(Tag::Byte(slot)) => *slot,
+        _ => panic!("Slot"),
+    };
+    if view["noarmor"] == json!(true) {
+        items.retain(|i| slot(i) < 100);
+    }
+    for (k, item) in view["hotbar"].as_object().into_iter().flatten() {
+        let k: i8 = k.parse().expect("a slot");
+        let v = |i: usize| item[i].as_i64().expect("an item");
+        items.retain(|i| slot(i) != k);
+        let mut tag = Tag::compound();
+        let t = tag.as_compound_mut().expect("a compound");
+        t.insert("Slot".into(), Tag::Byte(k));
+        t.insert("id".into(), Tag::Short(v(0) as i16));
+        t.insert("Count".into(), Tag::Byte(v(1) as i8));
+        t.insert("Damage".into(), Tag::Short(v(2) as i16));
+        items.push(tag);
+    }
+    let dir = out.join("views").join(name);
+    std::fs::create_dir_all(&dir).expect("create the view's dir");
+    let bytes = mc_nbt::write_gzip(&root, &tag).expect("write level.dat");
+    std::fs::write(dir.join("level.dat"), bytes).expect("write level.dat");
+}
+
 fn main() {
     let out = std::env::args()
         .nth(1)
@@ -2360,6 +2417,9 @@ fn main() {
     build_overworld(&out, &mut views);
     build_nether(&out, &mut views);
     build_parity2(&out, &mut views);
+    for view in &views.0 {
+        write_view(&out, view);
+    }
     let text = serde_json::to_string_pretty(&Value::Array(views.0)).expect("json");
     std::fs::write(out.join("views.json"), text + "\n").expect("write views.json");
     eprintln!("wrote {}", out.display());

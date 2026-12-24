@@ -3183,6 +3183,7 @@ name = "mc-golden"
 version = "0.1.1"
 dependencies = [
  "blake3",
+ "mc-nbt",
  "mc-sim",
  "serde",
  "serde_json",
