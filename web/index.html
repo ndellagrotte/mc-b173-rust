@@ -39,50 +39,57 @@
     <main id="setup" hidden>
       <h1>Minecraft Beta 1.7.3 (Rust)</h1>
       <p id="setup-message" role="status"></p>
-      <section class="files replace">
-        <p>
-          The game's sounds and music come from your own copy, in
-          <a href="https://prismlauncher.org">Prism Launcher</a>. You do this once.
-        </p>
-        <label class="drop">
-          <strong>Zip your Prism <code>b1.7.3</code> instance folder and drop it here</strong>
-          <span>or click to choose the zip</span>
-          <input type="file" accept=".zip,application/zip" />
-        </label>
-        <p>The zip stays in this browser. It is never sent anywhere.</p>
-        <details>
-          <summary>Where is the folder?</summary>
-          <p>
-            In Prism, select the instance and choose Folder. Zip everything you see there,
-            <code>instance.cfg</code> included. The folder itself is here:
-          </p>
-          <dl>
-            <dt>Windows</dt>
-            <dd><code>%APPDATA%\PrismLauncher\instances\b1.7.3</code></dd>
-            <dt>macOS</dt>
-            <dd><code>~/Library/Application Support/PrismLauncher/instances/b1.7.3</code></dd>
-            <dt>Linux</dt>
-            <dd><code>~/.local/share/PrismLauncher/instances/b1.7.3</code></dd>
-            <dt>Linux, Flatpak</dt>
-            <dd><code>~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances/b1.7.3</code></dd>
-          </dl>
-        </details>
-        <details>
-          <summary>No such instance yet?</summary>
-          <p>
-            <a href="b1.7.3.zip" download>Download b1.7.3.zip</a>, add it in Prism with Add
-            Instance, Import, and launch it once so that Prism downloads the sounds. Then zip its
-            folder.
-          </p>
-        </details>
-      </section>
       <section class="files">
-        <button type="button">Play without sound</button>
-        <p>You can add the sounds later: "Replace game files" on the title screen.</p>
+        <button type="button">Play</button>
+        <p>
+          The textures, sounds and music come straight from Mojang's servers, which see your
+          address as any website does.
+        </p>
       </section>
       <section class="replace">
-        <button type="button">Remove the sounds</button>
+        <button type="button">Use the sounds on Mojang's servers</button>
         <a href="./">Back to the game</a>
+      </section>
+      <section class="files replace">
+        <details>
+          <summary>Use the sounds of your own copy instead</summary>
+          <p>
+            With the files of your own <a href="https://prismlauncher.org">Prism Launcher</a>
+            instance, you hear whether a sound is to your left or right, and there is sound without
+            a connection. The worlds of the instance can come along.
+          </p>
+          <label class="drop">
+            <strong>Zip your Prism <code>b1.7.3</code> instance folder and drop it here</strong>
+            <span>or click to choose the zip</span>
+            <input type="file" accept=".zip,application/zip" />
+          </label>
+          <p>The zip stays in this browser. It is never sent anywhere.</p>
+          <details>
+            <summary>Where is the folder?</summary>
+            <p>
+              In Prism, select the instance and choose Folder. Zip everything you see there,
+              <code>instance.cfg</code> included. The folder itself is here:
+            </p>
+            <dl>
+              <dt>Windows</dt>
+              <dd><code>%APPDATA%\PrismLauncher\instances\b1.7.3</code></dd>
+              <dt>macOS</dt>
+              <dd><code>~/Library/Application Support/PrismLauncher/instances/b1.7.3</code></dd>
+              <dt>Linux</dt>
+              <dd><code>~/.local/share/PrismLauncher/instances/b1.7.3</code></dd>
+              <dt>Linux, Flatpak</dt>
+              <dd><code>~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances/b1.7.3</code></dd>
+            </dl>
+          </details>
+          <details>
+            <summary>No such instance yet?</summary>
+            <p>
+              <a href="b1.7.3.zip" download>Download b1.7.3.zip</a>, add it in Prism with Add
+              Instance, Import, and launch it once so that Prism downloads the sounds. Then zip its
+              folder.
+            </p>
+          </details>
+        </details>
       </section>
       <section class="jar">
         <p>Try again, or choose the file yourself. In Prism's own folder, it is</p>

@@ -6,6 +6,8 @@
 //! - `game/resources/<name>` ([`RESOURCES`]): the sounds and music
 //!   ([`mc_client::instance_zip::InstanceFiles::sounds`]; the `.mus` files
 //!   are decoded already), if the player gave any;
+//! - `game/sounds.json`: else, Mojang's list of them. They are then played
+//!   from Mojang's server ([`ResourcesDir::from_index`]);
 //! - `game/version`: [`VERSION`]. Written last and removed first, so files
 //!   of an interrupted setup do not count.
 
@@ -25,6 +27,14 @@ const JAR_URL: &str =
 /// The jar's SHA-1.
 const JAR_SHA1: &str = "43db9b498cb67058d2e12d394e6507722e71bb45";
 
+/// The list of the sounds at Mojang, the asset index of the versions before
+/// 1.6. The path holds its SHA-1.
+const INDEX_URL: &str = "https://launchermeta.mojang.com/v1/packages/3d8e55480977e32acd9844e545177e69a52f594b/pre-1.6.json";
+/// The list's SHA-1.
+const INDEX_SHA1: &str = "3d8e55480977e32acd9844e545177e69a52f594b";
+/// How long to wait for the list: the game starts without sound rather than late.
+const INDEX_TIMEOUT_MS: u32 = 5000;
+
 /// The game files' directory.
 const DIR: &str = "game";
 /// The marker of a finished setup.
@@ -32,12 +42,15 @@ const MARKER: &str = "game/version";
 /// The marker's content: the layout described above.
 const VERSION: &[u8] = b"1";
 const JAR: &str = "game/client.jar";
+const INDEX: &str = "game/sounds.json";
 
 #[wasm_bindgen(module = "/src/web/setup.js")]
 extern "C" {
     async fn ask(stage: &str, text: &str) -> JsValue;
     async fn busy(text: &str);
     async fn persist_answered();
+    #[wasm_bindgen(catch)]
+    async fn fetch_within(url: &str, ms: u32) -> Result<JsValue, JsValue>;
     /// Loads the page again, without `?setup`.
     pub fn reload();
 }
@@ -63,8 +76,9 @@ pub async fn installed_jar() -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// The stored sounds: the effects in memory, music and records by name only
-/// (they are played from their files).
+/// The player's own sounds: the effects in memory, music and records by name
+/// only (they are played from their files). Without any, those on Mojang's
+/// server; without its list, none.
 pub async fn installed_sounds() -> Result<ResourcesDir, String> {
     let (effects, tracks): (Vec<String>, Vec<String>) = opfs::list_files(RESOURCES)
         .await?
@@ -75,6 +89,15 @@ pub async fn installed_sounds() -> Result<ResourcesDir, String> {
                 Some((SoundPoolKind::Sound, _))
             )
         });
+    if effects.is_empty() && tracks.is_empty() {
+        let index = async { ResourcesDir::from_index(&mojang_index().await?) };
+        return Ok(index.await.unwrap_or_else(|e| {
+            // Bevy's log has not started yet.
+            let text = format!("no sound: Mojang's list of the sounds is not to be had: {e}");
+            web_sys::console::warn_1(&text.into());
+            ResourcesDir::default()
+        }));
+    }
     let root = format!("{RESOURCES}/");
     let effects = effects.iter().map(|name| root.clone() + name).collect();
     let files = opfs::read_all(effects)
@@ -85,13 +108,31 @@ pub async fn installed_sounds() -> Result<ResourcesDir, String> {
     Ok(ResourcesDir::from_files(files, tracks))
 }
 
+/// Mojang's list of the sounds: the stored one, or else a new one, which is
+/// then stored.
+async fn mojang_index() -> Result<Vec<u8>, String> {
+    if let Some(index) = opfs::read(INDEX).await?
+        && sha1(&index).await? == INDEX_SHA1
+    {
+        return Ok(index);
+    }
+    let index = fetch_within(INDEX_URL, INDEX_TIMEOUT_MS).await;
+    let index = js_sys::Uint8Array::new(&index.map_err(js_message)?).to_vec();
+    let sha1 = sha1(&index).await?;
+    if sha1 != INDEX_SHA1 {
+        return Err(format!("it is another file (SHA-1 {sha1})"));
+    }
+    opfs::write(INDEX, &index).await?;
+    Ok(index)
+}
+
 /// Shows the setup page until the game files are stored. `jar` is the
 /// installed one when they are being replaced.
 pub async fn run(mut jar: Option<Vec<u8>>) {
     let stage = if jar.is_some() { "replace" } else { "files" };
     let mut problem = String::new();
     loop {
-        // A file, or the "without sound" button.
+        // A file, or the button for the sounds on Mojang's server.
         let mut files = match ask(stage, &problem).await.dyn_into::<web_sys::File>() {
             Ok(zip) => match read_zip(&zip).await {
                 Ok(files) => files,
@@ -111,6 +152,10 @@ pub async fn run(mut jar: Option<Vec<u8>>) {
             let _ = opfs::remove(DIR).await;
             problem = format!("The game files could not be stored in this browser: {e}");
             continue;
+        }
+        if files.sounds.is_empty() {
+            // For the first start. If it fails, that tries again.
+            let _ = mojang_index().await;
         }
         busy("Almost done. If the browser asks to keep this page's data, allow it.").await;
         persist_answered().await;

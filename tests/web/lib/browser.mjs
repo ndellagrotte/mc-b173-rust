@@ -92,18 +92,41 @@ export async function until(what, name, timeout = 30_000, step = 100) {
 }
 
 /** Runs in the page before anything of the game's does. */
-function preload(jar) {
-  // Mojang's server, without asking it every time.
+function preload(origin, sounds) {
+  // Mojang's servers, without asking them every time.
   const fetch = window.fetch.bind(window);
-  window.fetch = (what, options) =>
-    fetch(String(what?.url ?? what).startsWith("https://launcher.mojang.com/") ? jar : what, options);
+  window.fetch = (what, options) => {
+    const url = String(what?.url ?? what);
+    if (url.startsWith("https://launcher.mojang.com/")) what = `${origin}/__test/client.jar`;
+    if (url.startsWith("https://launchermeta.mojang.com/")) what = `${origin}/__test/index.json`;
+    return fetch(what, options);
+  };
+  // What becomes of the sounds that are played from there: [event, address].
+  window.mcRemote = [];
+  const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+  Object.defineProperty(HTMLMediaElement.prototype, "src", {
+    ...src,
+    set(url) {
+      const mojang = "https://resources.download.minecraft.net";
+      if (url.startsWith(mojang)) {
+        for (const event of ["playing", "ended"]) {
+          this.addEventListener(event, () => window.mcRemote.push([event, url]));
+        }
+        if (sounds) url = url.replace(mojang, sounds);
+      }
+      src.set.call(this, url);
+    },
+  });
   const script = sessionStorage.getItem("mcScript");
   if (script) window.mcScript = JSON.parse(script);
 }
 
-/** A tab with the game, served by `server` (server.mjs). */
+/**
+ * A tab with the game, served by `server` (server.mjs). `sounds` is the origin
+ * that stands in for Mojang's server of sounds; without it, that is asked.
+ */
 export class Game {
-  static async open(session, server) {
+  static async open(session, server, sounds = null) {
     const page = await session.browser.newPage();
     const game = new Game();
     Object.assign(game, { session, server, page, log: [], errors: [] });
@@ -115,7 +138,7 @@ export class Game {
     page.on("pageerror", (e) => game.errors.push(String(e)));
     page.on("dialog", (d) => d.accept().catch(() => {}));
     await page.setViewport(VIEW);
-    await page.evaluateOnNewDocument(preload, `${server.origin}/__test/client.jar`);
+    await page.evaluateOnNewDocument(preload, server.origin, sounds);
     return game;
   }
 
@@ -168,12 +191,12 @@ export class Game {
     throw new Error("no visible file input");
   }
 
-  /** From the first visit to the title screen. */
+  /** From the first visit to the title screen, with the sounds of `zip` or of Mojang's server. */
   async install(zip) {
     await this.goto();
     await this.stage("files");
     if (zip) await this.give(zip);
-    else await this.press("Play without sound");
+    else await this.press("Play");
     await this.title();
   }
 

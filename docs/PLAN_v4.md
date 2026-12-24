@@ -166,6 +166,9 @@ fonts we make).
 *Amended 2026-12-24:* the page takes the sounds from a zip of the player's Prism
 instance, and downloads the jar from Mojang into the player's browser. Neither is
 embedded, committed or served by us.
+*Amended again 2026-12-24:* without such a zip, the browser plays the sounds from
+Mojang's own server (`WEB_PORT_PLAN.md` W3). Still nothing is served by us, nor
+passed on by a server of ours.
 
 **D9 — Simulation purity.** `mc-core`, `mc-nbt` and `mc-sim` use no `std::fs`,
 `std::thread`, `std::time::{Instant,SystemTime}`, environment access, or the

@@ -67,6 +67,13 @@ export function persist_answered() {
   return Promise.race([persisted, new Promise((resolve) => setTimeout(resolve, 15000))]);
 }
 
+// The bytes at `url`, if they come within `ms` milliseconds.
+export async function fetch_within(url, ms) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(ms) });
+  if (!response.ok) throw new Error(`the server answered ${response.status}`);
+  return response.arrayBuffer();
+}
+
 // Loads the page again, without `?setup`.
 export function reload() {
   const url = new URL(location.href);

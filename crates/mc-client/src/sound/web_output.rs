@@ -1,7 +1,9 @@
 //! The output: [`library`](super::library)'s commands into
 //! Web Audio (docs/WEB_PORT_PLAN.md Phase 5), by `web_output.js`. The effects'
 //! files are in memory; music and records are played from their files in the
-//! browser's private file system ([`RESOURCES`]).
+//! browser's private file system ([`RESOURCES`]). Without files of the player's,
+//! all are played from Mojang's server ([`ResourcesDir::remote_url`]), where
+//! they have no pan.
 //!
 //! Not kira: in a browser it mixes on the main thread, a twentieth of a second
 //! ahead, so sounds broke up whenever a frame took longer.
@@ -13,7 +15,7 @@ use wasm_bindgen_futures::future_to_promise;
 
 use super::SoundManager;
 use super::library::Command;
-use crate::assets::ResourcesDir;
+use crate::assets::{ResourcesDir, SoundPoolKind};
 use crate::platform::{RESOURCES, opfs};
 
 #[wasm_bindgen(module = "/src/sound/web_output.js")]
@@ -22,6 +24,8 @@ extern "C" {
     fn load_effect(name: &str, file: &[u8]);
     fn play_effect(id: f64, name: &str, gain: f32, pan: f32, pitch: f32);
     fn play_track(id: f64, name: &str, file: js_sys::Promise, gain: f32, pan: f32, pitch: f32);
+    fn play_remote(id: f64, name: &str, url: &str, gain: f32, pitch: f32, streaming: bool);
+    fn preload_remote(urls: Vec<String>);
     fn set_levels(id: f64, gain: f32, pan: f32);
     fn stop(id: f64) -> Option<f64>;
     fn take_ended() -> Vec<f64>;
@@ -29,7 +33,22 @@ extern "C" {
 
 /// Adds the output to the app.
 pub(super) fn build(app: &mut App) {
-    app.add_systems(PostUpdate, apply_sound_commands);
+    app.add_systems(Startup, preload_common_effects)
+        .add_systems(PostUpdate, apply_sound_commands);
+}
+
+/// Has the effects that are heard all the time loaded from Mojang's server, if
+/// they come from there: about 70 files, 0.6 MB. The others are loaded at their
+/// first play.
+fn preload_common_effects(resources: Res<ResourcesDir>) {
+    const COMMON: [&str; 4] = ["step/", "random/", "damage/", "tile/"];
+    let names = resources.list().into_iter().filter(|name| {
+        matches!(
+            ResourcesDir::install_resource_kind(name),
+            Some((SoundPoolKind::Sound, rest)) if COMMON.iter().any(|c| rest.starts_with(c))
+        )
+    });
+    preload_remote(names.filter_map(|n| resources.remote_url(&n)).collect());
 }
 
 /// Carries out the library's commands now ([`super::play_client_sounds_now`]).
@@ -58,6 +77,22 @@ fn apply_sound_commands(mut m: ResMut<SoundManager>, resources: Res<ResourcesDir
     lib.frame_update();
     for c in lib.take_commands() {
         match c {
+            Command::Play {
+                id,
+                entry,
+                streaming,
+                gain,
+                pitch,
+                ..
+            } if let Some(url) = resources.remote_url(&entry.resource) => {
+                let name = &entry.sound_name;
+                play_remote(id as f64, name, &url, gain, pitch, streaming);
+                // As below: the sound of the journey is to be there in time.
+                if name == "portal/trigger.ogg" {
+                    let travel = entry.resource.replace("trigger", "travel");
+                    preload_remote(resources.remote_url(&travel).into_iter().collect());
+                }
+            }
             Command::Play {
                 id,
                 entry,

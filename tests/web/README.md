@@ -13,6 +13,8 @@ npm test                                       # and the whole game
 ```
 
 - `test/page.test.mjs` needs nothing of Mojang's and runs in CI.
+- `test/sounds.test.mjs` needs the client jar, and Mojang's list of the sounds, which
+  it downloads once. The sounds themselves are a tone of its own.
 - `test/game.test.mjs` needs your Prism instance and the client jar beside it
   (as `docs/RUNNING.md` says); without them it is skipped.
 
@@ -31,7 +33,7 @@ MC_CHROMIUM_ARGS="--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --enab
 ## How it works
 
 `lib/server.mjs` serves the page on a port of its own, so every run is a fresh
-installation, and stands in for Mojang's server. `lib/browser.mjs` drives the
+installation, and stands in for Mojang's servers. `lib/browser.mjs` drives the
 page. The game itself is driven by scripts (`crates/mc-client/README.md`): the test
 sets `window.mcScript` before the page loads. The page is in a folder of its site, as
 on GitHub Pages.

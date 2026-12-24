@@ -186,16 +186,38 @@ pub struct Lang(pub StringTranslate);
 /// The `resources/` directory: vanilla's `ThreadDownloadResources` target
 /// (`<mcDataDir>/resources`), whose `sound/`, `newsound/`, `streaming/`,
 /// `music/`, `newmusic/` subdirectories `Minecraft.installResource`
-/// (Minecraft.java:1380-1396) hands to the sound manager. Downloading is
-/// deferred (D2); the directory is the user's.
+/// (Minecraft.java:1380-1396) hands to the sound manager.
 ///
-/// The files are in memory, except music and records, which are only named:
-/// they are too large to be held (docs/WEB_PORT_PLAN.md). The default is
-/// empty.
+/// The user's own files are in memory, except music and records, which are
+/// only named: they are too large to be held (docs/WEB_PORT_PLAN.md). Without
+/// files of the user's, the directory is the one on Mojang's server
+/// ([`Self::from_index`]). The default is empty.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourcesDir {
-    /// Every file, by resource name; `None` for one that is only named.
-    files: Arc<BTreeMap<String, Option<Vec<u8>>>>,
+    /// Every file, by resource name.
+    files: Arc<BTreeMap<String, Place>>,
+}
+
+/// Where a file of [`ResourcesDir`] is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Place {
+    /// Here.
+    Memory(Vec<u8>),
+    /// Kept elsewhere, under its resource name.
+    Named,
+    /// On Mojang's server ([`ResourcesDir::remote_url`]), by its SHA-1.
+    Remote(String),
+}
+
+/// Mojang's list of files: what [`ResourcesDir::from_index`] reads.
+#[derive(serde::Deserialize)]
+struct AssetIndex {
+    objects: BTreeMap<String, AssetObject>,
+}
+
+#[derive(serde::Deserialize)]
+struct AssetObject {
+    hash: String,
 }
 
 impl ResourcesDir {
@@ -206,10 +228,44 @@ impl ResourcesDir {
         files: BTreeMap<String, Vec<u8>>,
         elsewhere: impl IntoIterator<Item = String>,
     ) -> Self {
-        let files = files.into_iter().map(|(name, bytes)| (name, Some(bytes)));
-        let elsewhere = elsewhere.into_iter().map(|name| (name, None));
+        let files = files
+            .into_iter()
+            .map(|(name, bytes)| (name, Place::Memory(bytes)));
+        let elsewhere = elsewhere.into_iter().map(|name| (name, Place::Named));
         ResourcesDir {
             files: Arc::new(elsewhere.chain(files).collect()),
+        }
+    }
+
+    /// The directory on Mojang's server, by the asset index that lists it
+    /// (`pre-1.6.json`). The browser can play these files but not read them, so
+    /// the scrambled `.mus` files are left out: of the records of Beta 1.7.3,
+    /// `13` and `cat`, the server has `.ogg` files too.
+    pub fn from_index(json: &[u8]) -> Result<Self, String> {
+        let index: AssetIndex = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+        let is_sha1 = |hash: &str| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        let files = index
+            .objects
+            .into_iter()
+            .filter(|(name, object)| {
+                Self::install_resource_kind(name).is_some()
+                    && !name.to_ascii_lowercase().ends_with(".mus")
+                    && is_sha1(&object.hash)
+            })
+            .map(|(name, object)| (name, Place::Remote(object.hash)));
+        Ok(ResourcesDir {
+            files: Arc::new(files.collect()),
+        })
+    }
+
+    /// The address of a file that is on Mojang's server.
+    pub fn remote_url(&self, name: &str) -> Option<String> {
+        match self.files.get(name)? {
+            Place::Remote(hash) => Some(format!(
+                "https://resources.download.minecraft.net/{}/{hash}",
+                &hash[..2]
+            )),
+            _ => None,
         }
     }
 
@@ -221,10 +277,12 @@ impl ResourcesDir {
         names
     }
 
-    /// The bytes of a file of [`Self::list`].
+    /// The bytes of a file of [`Self::list`], if they are here.
     pub fn read(&self, name: &str) -> std::io::Result<Vec<u8>> {
-        let bytes = self.files.get(name).cloned().flatten();
-        bytes.ok_or_else(|| std::io::ErrorKind::NotFound.into())
+        match self.files.get(name) {
+            Some(Place::Memory(bytes)) => Ok(bytes.clone()),
+            _ => Err(std::io::ErrorKind::NotFound.into()),
+        }
     }
 
     /// `installResource`'s routing (Minecraft.java:1380-1396): the
@@ -344,6 +402,43 @@ mod tests {
         assert!(r.read("music/m.ogg").is_err());
         assert!(r.read("sound/none.ogg").is_err());
         assert!(ResourcesDir::default().list().is_empty());
+    }
+
+    #[test]
+    fn resources_on_mojangs_server() {
+        let hash = "50a59a4f56e4046701b758ddbb1c1587efa4cadf";
+        let object =
+            |name: &str, hash: &str| format!(r#""{name}": {{"hash": "{hash}", "size": 1}}"#);
+        let objects = [
+            object("music/calm1.ogg", hash),
+            object("newsound/random/click.ogg", hash),
+            object("streaming/13.ogg", hash),
+            // Not playable, not the game's, and not hashes.
+            object("streaming/13.mus", hash),
+            object("sound3/random/click.ogg", hash),
+            object("pack.mcmeta", hash),
+            object("sound/short.ogg", "50a5"),
+            object("sound/path.ogg", &format!("../{}", &hash[3..])),
+        ];
+        let json = format!(
+            r#"{{"map_to_resources": true, "objects": {{{}}}}}"#,
+            objects.join(",")
+        );
+        let r = ResourcesDir::from_index(json.as_bytes()).unwrap();
+        let names = [
+            "music/calm1.ogg",
+            "newsound/random/click.ogg",
+            "streaming/13.ogg",
+        ];
+        assert_eq!(r.list(), names);
+        let url = format!("https://resources.download.minecraft.net/50/{hash}");
+        assert_eq!(r.remote_url(names[0]), Some(url));
+        assert_eq!(r.remote_url("streaming/13.mus"), None);
+        assert!(r.read(names[0]).is_err());
+
+        let own = ResourcesDir::from_files([(names[1].to_string(), vec![1])].into(), []);
+        assert_eq!(own.remote_url(names[1]), None);
+        assert!(ResourcesDir::from_index(b"<html>").is_err());
     }
 
     /// Against the real jar when it is present (D8: it is never committed).

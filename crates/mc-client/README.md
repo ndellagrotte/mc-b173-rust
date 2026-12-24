@@ -268,6 +268,10 @@ downloads (`getTextureForDownloadableImage`) are deferred (D3, D2).
   are panned by kira's law, as the native client did. Kira itself would mix on the main thread there and
   break up in every long frame. Browsers allow no sound before the first click
   or key: until then effects are dropped and tracks wait.
+- Without files of the player's, `ResourcesDir::from_index` lists the files on
+  Mojang's server, and media elements play all sounds from there, effects
+  included. The page is not allowed to read those files, so they are not
+  panned. Common effects are loaded ahead (`preload_common_effects`).
 - Within a frame the shell's `ClientEvent`s, `ClientSound`s and the
   simulation's `WorldEventMsg`s are handled as three streams in that order,
   not interleaved in call order, and `RenderGlobal.playSound`'s range check

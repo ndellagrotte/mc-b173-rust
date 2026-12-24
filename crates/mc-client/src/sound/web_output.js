@@ -4,6 +4,10 @@
 //
 // Effects are decoded once, at their first play, and kept. Music and records
 // are media elements that read their files from the disk as they play.
+//
+// Sounds on Mojang's server are media elements too, effects included. That
+// server lets a page play its files but not read them, so they cannot go
+// through Web Audio, which would be silent: they have a volume but no pan.
 
 // ---- the permission to make sound ---------------------------------------------
 //
@@ -176,6 +180,134 @@ export async function play_track(id, name, file, gain, pan, pitch) {
     end(id, name, e);
   }
 }
+
+// ---- sounds on Mojang's server ----------------------------------------------------
+
+// Elements of effects that are not playing, by address, to be used again: a new
+// one would take longer to start. The address used longest ago comes first.
+const idle = new Map();
+let idle_count = 0;
+// More than all the effects the game has a use for.
+const MAX_IDLE = 300;
+// An effect that has not started after this long is left out: late, it would
+// not belong to anything.
+const MAX_DELAY_MS = 1000;
+// The files whose failure has been told.
+const told = new Set();
+
+function new_element(url) {
+  const element = new Audio();
+  element.preload = "auto";
+  element.src = url;
+  return element;
+}
+
+function keep(url, element) {
+  const elements = idle.get(url) ?? [];
+  idle.delete(url);
+  idle.set(url, elements);
+  elements.push(element);
+  if (++idle_count > MAX_IDLE) {
+    const [oldest, others] = idle.entries().next().value;
+    discard(others.shift());
+    if (!others.length) idle.delete(oldest);
+    idle_count--;
+  }
+}
+
+function take(url) {
+  const elements = idle.get(url);
+  if (!elements) return new_element(url);
+  const element = elements.pop();
+  if (!elements.length) idle.delete(url);
+  idle_count--;
+  return element;
+}
+
+// Ends the element's download as well.
+function discard(element) {
+  element.removeAttribute("src");
+  element.load();
+}
+
+// Loads effects ahead of their first play, a few at a time.
+export async function preload_remote(urls) {
+  const left = [...new Set(urls)].filter((url) => !idle.has(url));
+  const load = async () => {
+    for (let url; (url = left.pop()); ) {
+      const element = new_element(url);
+      const loaded = await new Promise((resolve) => {
+        element.oncanplaythrough = () => resolve(true);
+        element.onerror = () => resolve(false);
+        setTimeout(() => resolve(false), 10_000);
+      });
+      element.oncanplaythrough = element.onerror = null;
+      if (loaded) keep(url, element);
+      else discard(element);
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, load));
+}
+
+// Plays the sound at `url`. As with the others, before the first click an
+// effect counts as ended, and a track waits.
+export async function play_remote(id, name, url, gain, pitch, streaming) {
+  if (!streaming && !context) {
+    ended.push(id);
+    return;
+  }
+  const sound = { gain };
+  sounds.set(id, sound);
+  const element = streaming ? new_element(url) : take(url);
+  let late = 0;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(late);
+    element.onended = element.onerror = null;
+    element.pause();
+    if (streaming || element.error) {
+      discard(element);
+    } else {
+      element.currentTime = 0;
+      keep(url, element);
+    }
+  };
+  const finish = (error) => {
+    release();
+    const news = error && !told.has(url);
+    if (error) told.add(url);
+    end(id, name, news ? error : undefined);
+  };
+  element.onended = () => finish();
+  element.onerror = () => finish(element.error ?? "unknown error");
+  // The pitch is to change with the rate.
+  element.preservesPitch = false;
+  element.defaultPlaybackRate = element.playbackRate = pitch;
+  element.volume = gain;
+  sound.set = () => (element.volume = sound.gain);
+  sound.position = () => element.currentTime;
+  sound.stop = () => {
+    element.volume = 0;
+    setTimeout(release, 20);
+  };
+  if (!streaming) late = setTimeout(finish, MAX_DELAY_MS);
+  while (sounds.has(id)) {
+    try {
+      await element.play();
+      clearTimeout(late);
+      return;
+    } catch (e) {
+      // Stopped before it had started.
+      if (!sounds.has(id)) return;
+      if (e.name !== "NotAllowedError" || !streaming) return finish(e);
+      await click();
+    }
+  }
+}
+
+// ---- all sounds -------------------------------------------------------------------
 
 // Changes the gain and the pan of a sound.
 export function set_levels(id, gain, pan) {
