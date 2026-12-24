@@ -2,7 +2,7 @@ target/
 .idea/
 .DS_Store
 
-# tools/portable output (zips, caches)
+# the built page (Trunk.toml)
 dist/
 
 # Mojang-derived reference material: never committed (PLAN_v4 D8)

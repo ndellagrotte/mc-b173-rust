@@ -3,8 +3,8 @@
 # This file applies to the whole workspace, which is intentional for now:
 # `mc-client` and `mc-app` add `#[allow(clippy::disallowed_types)]` /
 # `#[allow(clippy::disallowed_methods)]` at the few sites that legitimately
-# touch files or clocks (the native `Storage` implementation, the frame clock,
-# the build script). Every such site is therefore a visible, reviewed choice.
+# touch files or clocks (the frame clock, the build script, tests that read
+# fixtures). Every such site is therefore a visible, reviewed choice.
 #
 # The `HashMap`/`HashSet` entries exist because PLAN_v4 §3.4 rule 4 wants every
 # hash-iteration site to be a deliberate choice: lookup-only maps may be

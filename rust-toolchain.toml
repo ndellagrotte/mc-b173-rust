@@ -1,8 +1,6 @@
-# Pinned toolchain (PLAN_v4 D6): `rustup` reads this file (CI, the local
-# portable-build tool). The wasm targets are for the browser port
-# (docs/WEB_PORT_PLAN.md): wasm32-unknown-unknown is the game, wasm32-wasip1 runs
-# the golden suite. Cross targets for `tools/portable` are added on demand with
-# `rustup target add` (tools/portable/README.md); do not list them here.
+# Pinned toolchain (PLAN_v4 D6), which `rustup` reads. The wasm targets are for
+# the browser (docs/WEB_PORT_PLAN.md): wasm32-unknown-unknown is the game,
+# wasm32-wasip1 runs the golden suite.
 [toolchain]
 channel = "1.99.0"
 components = ["rustfmt", "clippy"]
