@@ -1,4 +1,4 @@
-# mc_b1.7.3-rust-rewrite
+# mc-b173-rust
 
 A Rust + [Bevy](https://bevyengine.org) rewrite of Minecraft Beta 1.7.3 that
 aims at vanilla singleplayer parity. The simulation (world, blocks, entities,
@@ -7,7 +7,7 @@ source; Bevy is only the shell (window, input, rendering, UI, audio). Parity is
 proven by golden fixtures generated from the vanilla Java code running under a
 JVM oracle. Worlds use the vanilla McRegion format and open unchanged.
 
-**Play it: https://ndellagrotte.github.io/mc_b1.7.3-rust-rewrite/** It needs a
+**Play it: https://ndellagrotte.github.io/mc-b173-rust/** It needs a
 browser with WebGPU; [`docs/RUNNING.md`](docs/RUNNING.md) says more.
 
 ## Status
@@ -19,7 +19,7 @@ compared side by side with the original game (`docs/PARITY_CHECKLIST.md`,
 before it (`docs/GATEW_REVIEW.md`). Multiplayer and texture packs are missing.
 
 Since version 2.0 the game runs in the browser only. The last native version is
-[v0.1.1](https://github.com/ndellagrotte/mc_b1.7.3-rust-rewrite/releases/tag/v0.1.1);
+[v0.1.1](https://github.com/ndellagrotte/mc-b173-rust/releases/tag/v0.1.1);
 its worlds can be [moved over](docs/RUNNING.md#worlds-from-version-01).
 
 ## Build and run

@@ -1,7 +1,7 @@
 # Playing the game
 
 `mc_b173` is a Rust rewrite of Minecraft Beta 1.7.3 that runs in a web page:
-**https://ndellagrotte.github.io/mc_b1.7.3-rust-rewrite/**
+**https://ndellagrotte.github.io/mc-b173-rust/**
 
 **It contains nothing of Mojang's.** Your browser downloads the textures, sounds
 and music from Mojang's own servers and keeps them for itself.
@@ -96,7 +96,7 @@ differences:
 
 ## 5. Host it yourself
 
-Each [release](https://github.com/ndellagrotte/mc_b1.7.3-rust-rewrite/releases)
+Each [release](https://github.com/ndellagrotte/mc-b173-rust/releases)
 has the page as `mc_b173_<version>_web.zip`. Unpack it into any folder of any
 static web server. Browsers allow WebGPU only over HTTPS and on `localhost`:
 
